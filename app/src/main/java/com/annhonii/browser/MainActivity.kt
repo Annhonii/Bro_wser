@@ -253,6 +253,10 @@ class MainActivity : Activity() {
         ) return false
         try {
             val i = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+            // A web page must not be able to target a specific component or inject a selector.
+            i.addCategory(Intent.CATEGORY_BROWSABLE)
+            i.component = null
+            i.selector = null
             try {
                 startActivity(i)
             } catch (e: ActivityNotFoundException) {
