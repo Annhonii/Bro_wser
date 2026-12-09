@@ -1,0 +1,131 @@
+package com.annhonii.browser
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.graphics.Color
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import kotlin.math.max
+
+/** ScrollView that never grows taller than maxH. */
+class MaxHeightScroll(c: Context, private val maxH: Int) : ScrollView(c) {
+    override fun onMeasure(w: Int, h: Int) {
+        super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
+    }
+}
+
+/** Material 3 modal bottom sheet: scrim, drag handle, swipe down / tap outside / back to dismiss. */
+class Sheet(private val a: Activity, private val layer: FrameLayout) {
+    private var scrim: View? = null
+    private var panel: LinearLayout? = null
+    private var cb: (() -> Unit)? = null
+
+    val isShowing: Boolean get() = panel != null
+
+    @SuppressLint("ClickableViewAccessibility")
+    fun show(content: View, onDismiss: (() -> Unit)? = null) {
+        if (panel != null) dismiss(false)
+        cb = onDismiss
+        val screenH = a.resources.displayMetrics.heightPixels
+
+        val s = View(a).apply {
+            setBackgroundColor(Color.BLACK)
+            alpha = 0f
+            setOnClickListener { dismiss() }
+        }
+        val p = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rrTop(M3.surfaceLow, a.dpf(28f))
+            elevation = a.dpf(8f)
+            isClickable = true
+        }
+
+        val handle = FrameLayout(a)
+        handle.addView(
+            View(a).apply { background = rr(M3.outlineVariant, a.dpf(2f)) },
+            FrameLayout.LayoutParams(a.dp(32), a.dp(4), Gravity.CENTER)
+        )
+        var startY = 0f
+        var vt: VelocityTracker? = null
+        handle.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startY = e.rawY
+                    vt = VelocityTracker.obtain().also { it.addMovement(e) }
+                    p.animate().cancel()
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    vt?.addMovement(e)
+                    p.translationY = max(0f, e.rawY - startY)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    vt?.addMovement(e)
+                    vt?.computeCurrentVelocity(1000)
+                    val vy = vt?.yVelocity ?: 0f
+                    vt?.recycle()
+                    vt = null
+                    if (e.actionMasked == MotionEvent.ACTION_UP && (p.translationY > p.height * 0.3f || vy > 1200f)) {
+                        dismiss()
+                    } else {
+                        p.animate().translationY(0f).setDuration(380).setInterpolator(Motion.spring).start()
+                    }
+                }
+            }
+            true
+        }
+        p.addView(handle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, a.dp(28)))
+
+        val sv = MaxHeightScroll(a, (screenH * 0.8f).toInt())
+        sv.isVerticalScrollBarEnabled = false
+        sv.addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        p.addView(sv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        p.addView(View(a), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, a.dp(12)))
+
+        layer.addView(s, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        layer.addView(
+            p,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+        )
+        layer.visibility = View.VISIBLE
+        p.translationY = screenH.toFloat()
+        p.animate().translationY(0f).setDuration(420).setInterpolator(Motion.emphasizedDecel).start()
+        s.animate().alpha(0.32f).setDuration(300).start()
+        scrim = s
+        panel = p
+    }
+
+    fun dismiss(animated: Boolean = true) {
+        val p = panel ?: return
+        val s = scrim
+        panel = null
+        scrim = null
+        val c = cb
+        cb = null
+        s?.setOnClickListener(null)
+        s?.isClickable = false
+        if (!animated) {
+            p.animate().cancel()
+            s?.animate()?.cancel()
+            layer.removeView(p)
+            s?.let { layer.removeView(it) }
+            if (layer.childCount == 0) layer.visibility = View.GONE
+            c?.invoke()
+            return
+        }
+        p.animate().translationY(p.height.toFloat() + a.dp(24)).setDuration(240)
+            .setInterpolator(Motion.emphasizedAccel)
+            .withEndAction {
+                layer.removeView(p)
+                if (layer.childCount == 0) layer.visibility = View.GONE
+            }.start()
+        s?.animate()?.alpha(0f)?.setDuration(240)?.withEndAction { layer.removeView(s) }?.start()
+        c?.invoke()
+    }
+}
