@@ -4,6 +4,7 @@ Super lightweight, fast Kotlin browser for low-end Android devices (4GB RAM and 
 
 - Zero third-party libraries (system WebView + Kotlin only), tiny APK
 - Built-in ad/tracker blocker, data saver (block images), desktop mode
+- Tabs: one wide tab-count bar at the bottom. Tap it for the tab grid, swipe it left/right to go to the older/newer tab. Background tabs are loaded lazily and freed when RAM is low
 - Fast built-in downloader (16 connections), file uploads, fullscreen video
 - Per-site settings: location, camera and microphone allow/block, clear site data
 - Multiple profiles with fully separate cookies, logins and storage (Android 9+)

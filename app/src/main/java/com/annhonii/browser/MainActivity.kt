@@ -7,18 +7,32 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ComponentCallbacks2
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.os.StrictMode
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
@@ -31,41 +45,53 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ProgressBar
-import android.widget.TextView
-import android.widget.Toast
-import java.io.ByteArrayInputStream
-import android.content.ComponentName
-import android.os.Process
-import android.util.TypedValue
-import android.view.Gravity
-import android.view.ViewGroup
-import android.webkit.GeolocationPermissions
-import android.webkit.PermissionRequest
-import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
 
 class MainActivity : Activity() {
 
-    private lateinit var web: WebView
+    /** One browser tab. The WebView is created lazily and can be dropped under memory pressure. */
+    private class Tab(var url: String?) {
+        var web: WebView? = null
+        var title: String = ""
+        var thumb: Bitmap? = null
+        var loading = false
+        var prog = 0
+        var lastUse = 0L
+    }
+
+    private val tabs = ArrayList<Tab>()
+    private var curIdx = -1
+
     private lateinit var urlBar: EditText
     private lateinit var progress: ProgressBar
-    private lateinit var btnReload: TextView
+    private lateinit var btnTabs: TextView
+    private lateinit var container: FrameLayout
     private lateinit var fullscreen: FrameLayout
+    private lateinit var tabsOverlay: FrameLayout
     private lateinit var mainUi: View
 
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingDownload: Array<String?>? = null
-    private var loading = false
     private var pendingWeb: ((Boolean) -> Unit)? = null
     private val profile by lazy { Profiles.active(this) }
     private val permPrefs by lazy { getSharedPreferences("perm_${profile.id}", MODE_PRIVATE) }
+    private val tabPrefs by lazy { getSharedPreferences("tabs_${profile.id}", MODE_PRIVATE) }
 
     private val prefs by lazy { getSharedPreferences("bro", MODE_PRIVATE) }
+
+    private val web: WebView get() = tabs[curIdx].web!!
 
     companion object {
         private const val HOME = "https://www.google.com/"
@@ -74,6 +100,9 @@ class MainActivity : Activity() {
         private const val REQ_STORAGE = 2
         private const val REQ_NOTIF = 3
         private const val REQ_WEBPERM = 4
+        private const val MAX_LIVE = 4
+        private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+        private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val DESKTOP_UA =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
@@ -94,35 +123,337 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().build())
         setContentView(R.layout.activity_main)
-        web = findViewById(R.id.web)
         urlBar = findViewById(R.id.urlBar)
         progress = findViewById(R.id.progress)
-        btnReload = findViewById(R.id.btnReload)
+        btnTabs = findViewById(R.id.btnTabs)
+        container = findViewById(R.id.webContainer)
         fullscreen = findViewById(R.id.fullscreen)
+        tabsOverlay = findViewById(R.id.tabsOverlay)
         mainUi = findViewById(R.id.mainUi)
-
-        setupWeb()
 
         urlBar.setOnEditorActionListener { _, id, ev ->
             if (id == EditorInfo.IME_ACTION_GO || ev?.keyCode == KeyEvent.KEYCODE_ENTER) {
                 load(urlBar.text.toString()); true
             } else false
         }
-        findViewById<View>(R.id.btnBack).setOnClickListener { if (web.canGoBack()) web.goBack() }
-        findViewById<View>(R.id.btnFwd).setOnClickListener { if (web.canGoForward()) web.goForward() }
-        findViewById<View>(R.id.btnHome).setOnClickListener { load(HOME) }
-        btnReload.setOnClickListener { if (loading) web.stopLoading() else web.reload() }
         findViewById<View>(R.id.btnMenu).setOnClickListener { showMenu(it) }
         findViewById<View>(R.id.btnSite).setOnClickListener { showSiteSettings() }
+        setupTabsButton()
+        initTabs(savedInstanceState == null)
+    }
 
-        if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
-            load(intent?.dataString ?: HOME)
+    // ---------- Tabs ----------
+
+    private fun curTab(): Tab? = tabs.getOrNull(curIdx)
+
+    private fun isCur(t: Tab) = tabs.getOrNull(curIdx) === t
+
+    private fun updateTabCount() {
+        btnTabs.text = tabs.size.toString()
+    }
+
+    private fun initTabs(fresh: Boolean) {
+        try {
+            val a = JSONArray(tabPrefs.getString("list", "[]"))
+            for (k in 0 until a.length()) {
+                val o = a.getJSONObject(k)
+                val t = Tab(o.optString("u", HOME).ifEmpty { HOME })
+                t.title = o.optString("t", "")
+                tabs.add(t)
+            }
+        } catch (_: Exception) {
+            tabs.clear()
+        }
+        var idx = tabPrefs.getInt("cur", 0).coerceIn(0, maxOf(tabs.size - 1, 0))
+        if (tabs.isEmpty()) {
+            tabs.add(Tab(HOME))
+            idx = 0
+        }
+        val data = if (fresh) intent?.dataString else null
+        if (data != null) {
+            tabs.add(Tab(data))
+            idx = tabs.lastIndex
+        }
+        selectTab(idx)
+    }
+
+    private fun saveTabs() {
+        if (tabs.isEmpty()) return
+        val a = JSONArray()
+        for (t in tabs) {
+            a.put(JSONObject().put("u", t.web?.url ?: t.url ?: HOME).put("t", t.title))
+        }
+        tabPrefs.edit().putString("list", a.toString()).putInt("cur", maxOf(curIdx, 0)).apply()
+    }
+
+    private fun newTab(url: String = HOME) {
+        tabs.add(Tab(url))
+        selectTab(tabs.lastIndex)
+    }
+
+    /** dir: +1 = moved to a newer tab, -1 = moved to an older tab (used for the slide animation). */
+    private fun selectTab(i: Int, dir: Int = 0) {
+        if (i !in tabs.indices) return
+        val old = tabs.getOrNull(curIdx)
+        if (old != null && old.web != null && curIdx != i) {
+            captureThumb(old)
+            old.web!!.onPause()
+        }
+        curIdx = i
+        val t = tabs[i]
+        t.lastUse = System.currentTimeMillis()
+        var w = t.web
+        if (w == null) {
+            w = createWebView(t)
+            t.web = w
+            w.loadUrl(t.url ?: HOME)
+        }
+        container.removeAllViews()
+        container.addView(w, FrameLayout.LayoutParams(MATCH, MATCH))
+        w.onResume()
+        urlBar.clearFocus()
+        urlBar.setText(w.url ?: t.url ?: "")
+        progress.progress = t.prog
+        progress.visibility = if (t.loading) View.VISIBLE else View.GONE
+        updateTabCount()
+
+        container.animate().cancel()
+        if (dir != 0) {
+            container.translationX = -dir * dp(60).toFloat()
+            container.alpha = 0.4f
+            container.animate().translationX(0f).alpha(1f).setDuration(150).start()
+        } else {
+            container.translationX = 0f
+            container.alpha = 1f
+        }
+        w.requestFocus()
+        trimLive()
+    }
+
+    private fun switchRel(d: Int) {
+        val n = curIdx + d
+        if (n in tabs.indices) selectTab(n, d)
+    }
+
+    private fun closeTab(i: Int) {
+        if (i !in tabs.indices) return
+        val t = tabs[i]
+        val wasCur = i == curIdx
+        destroyWeb(t)
+        t.thumb = null
+        tabs.removeAt(i)
+        if (tabs.isEmpty()) {
+            tabs.add(Tab(HOME))
+            curIdx = -1
+            selectTab(0)
+        } else if (wasCur) {
+            curIdx = -1
+            selectTab(minOf(i, tabs.size - 1))
+        } else if (i < curIdx) {
+            curIdx--
+        }
+        updateTabCount()
+        if (tabsOverlay.visibility == View.VISIBLE) buildTabsUi()
+    }
+
+    private fun destroyWeb(t: Tab) {
+        val w = t.web ?: return
+        val u = w.url
+        if (u != null && u.startsWith("http")) t.url = u
+        t.web = null
+        try {
+            container.removeView(w)
+            w.stopLoading()
+            w.webViewClient = WebViewClient()
+            w.webChromeClient = null
+            w.destroy()
+        } catch (_: Exception) { }
+    }
+
+    /** Keep only a few live WebViews; the rest reload lazily when selected. */
+    private fun trimLive() {
+        val live = tabs.filter { it.web != null }
+        if (live.size <= MAX_LIVE) return
+        live.filter { it !== curTab() }
+            .sortedBy { it.lastUse }
+            .take(live.size - MAX_LIVE)
+            .forEach { destroyWeb(it) }
+    }
+
+    private fun captureThumb(t: Tab) {
+        val w = t.web ?: return
+        if (w.width <= 0 || w.height <= 0 || w.parent == null) return
+        try {
+            val s = 320f / w.width
+            val bmp = Bitmap.createBitmap(320, (w.height * s).toInt().coerceAtLeast(1), Bitmap.Config.RGB_565)
+            val c = Canvas(bmp)
+            c.drawColor(Color.WHITE)
+            c.scale(s, s)
+            w.draw(c)
+            t.thumb = bmp
+        } catch (_: Throwable) { }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupTabsButton() {
+        var downX = 0f
+        btnTabs.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> downX = ev.rawX
+                MotionEvent.ACTION_UP -> {
+                    val dx = ev.rawX - downX
+                    when {
+                        // Swipe left = older tab, swipe right = newer tab.
+                        dx <= -dp(40) -> switchRel(-1)
+                        dx >= dp(40) -> switchRel(1)
+                        else -> showTabs()
+                    }
+                }
+            }
+            true
         }
     }
 
+    private fun showTabs() {
+        curTab()?.let { captureThumb(it) }
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+            .hideSoftInputFromWindow(urlBar.windowToken, 0)
+        urlBar.clearFocus()
+        buildTabsUi()
+        tabsOverlay.visibility = View.VISIBLE
+    }
+
+    private fun hideTabs() {
+        tabsOverlay.visibility = View.GONE
+        tabsOverlay.removeAllViews()
+    }
+
+    private fun buildTabsUi() {
+        tabsOverlay.removeAllViews()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF1B1B1B.toInt())
+        }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFF111111.toInt())
+            setPadding(dp(16), 0, dp(4), 0)
+        }
+        bar.addView(
+            TextView(this).apply {
+                text = if (tabs.size == 1) "1 tab" else "${tabs.size} tabs"
+                textSize = 18f
+                setTextColor(Color.WHITE)
+            },
+            LinearLayout.LayoutParams(0, MATCH, 1f)
+        )
+        val plus = TextView(this).apply {
+            text = "+"
+            textSize = 28f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(18), 0, dp(18), 0)
+        }
+        selectable(plus)
+        plus.setOnClickListener { hideTabs(); newTab() }
+        bar.addView(plus, LinearLayout.LayoutParams(WRAP, MATCH))
+        root.addView(bar, LinearLayout.LayoutParams(MATCH, dp(52)))
+
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        var i = 0
+        while (i < tabs.size) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(tabCard(i), cellParams())
+            if (i + 1 < tabs.size) row.addView(tabCard(i + 1), cellParams())
+            else row.addView(View(this), cellParams())
+            grid.addView(row, LinearLayout.LayoutParams(MATCH, WRAP))
+            i += 2
+        }
+        val sv = ScrollView(this)
+        sv.addView(grid)
+        root.addView(sv, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        tabsOverlay.addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
+    }
+
+    private fun cellParams() = LinearLayout.LayoutParams(0, WRAP, 1f).apply {
+        setMargins(dp(6), dp(6), dp(6), dp(6))
+    }
+
+    private fun tabLabel(t: Tab): String =
+        t.title.ifEmpty { Uri.parse(t.url ?: "").host ?: t.url ?: "New tab" }
+
+    private fun tabCard(i: Int): View {
+        val t = tabs[i]
+        val sel = i == curIdx
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(0xFF2B2B2B.toInt())
+                setStroke(dp(2), if (sel) 0xFFE53935.toInt() else 0xFF3A3A3A.toInt())
+            }
+            outlineProvider = ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(2), dp(2), dp(2))
+        }
+        head.addView(
+            TextView(this).apply {
+                text = tabLabel(t)
+                textSize = 13f
+                setTextColor(Color.WHITE)
+                setSingleLine()
+                ellipsize = TextUtils.TruncateAt.END
+            },
+            LinearLayout.LayoutParams(0, WRAP, 1f)
+        )
+        head.addView(TextView(this).apply {
+            text = "✕"
+            textSize = 16f
+            setTextColor(0xFFCCCCCC.toInt())
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setOnClickListener { closeTab(tabs.indexOf(t)) }
+        })
+        card.addView(head)
+
+        val box = FrameLayout(this).apply { setBackgroundColor(0xFF1B1B1B.toInt()) }
+        val bmp = t.thumb
+        if (bmp != null) {
+            val iv = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.MATRIX
+                setImageBitmap(bmp)
+            }
+            // Show the top of the page, scaled to the card width.
+            iv.addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
+                val s = (r - l).toFloat() / bmp.width
+                (v as ImageView).imageMatrix = Matrix().apply { setScale(s, s) }
+            }
+            box.addView(iv, FrameLayout.LayoutParams(MATCH, MATCH))
+        } else {
+            box.addView(TextView(this).apply {
+                text = Uri.parse(t.url ?: "").host ?: ""
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setTextColor(0xFF888888.toInt())
+            }, FrameLayout.LayoutParams(MATCH, MATCH))
+        }
+        card.addView(box, LinearLayout.LayoutParams(MATCH, dp(160)))
+        card.setOnClickListener { hideTabs(); selectTab(tabs.indexOf(t)) }
+        return card
+    }
+
+    // ---------- WebView ----------
+
     @SuppressLint("SetJavaScriptEnabled")
-    private fun setupWeb() {
-        web.settings.apply {
+    private fun applySettings(w: WebView) {
+        w.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             loadWithOverviewMode = true
@@ -136,8 +467,13 @@ class MainActivity : Activity() {
             loadsImagesAutomatically = !prefs.getBoolean("noimg", false)
             if (prefs.getBoolean("desktop", false)) userAgentString = DESKTOP_UA
         }
+    }
 
-        web.webViewClient = object : WebViewClient() {
+    private fun createWebView(tab: Tab): WebView {
+        val w = WebView(this)
+        applySettings(w)
+
+        w.webViewClient = object : WebViewClient() {
             @Deprecated("Deprecated in Java")
             override fun shouldOverrideUrlLoading(view: WebView, url: String) = handleScheme(url)
 
@@ -151,29 +487,49 @@ class MainActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                loading = true
-                if (!urlBar.hasFocus()) urlBar.setText(url)
-                progress.visibility = View.VISIBLE
-                btnReload.text = "✕"
+                tab.loading = true
+                tab.url = url
+                tab.title = ""
+                if (isCur(tab)) {
+                    if (!urlBar.hasFocus()) urlBar.setText(url)
+                    progress.visibility = View.VISIBLE
+                }
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                loading = false
-                if (!urlBar.hasFocus()) urlBar.setText(url)
-                progress.visibility = View.GONE
-                btnReload.text = "⟳"
+                tab.loading = false
+                tab.url = url
+                val ttl = view.title
+                if (!ttl.isNullOrEmpty()) tab.title = ttl
+                if (isCur(tab)) {
+                    if (!urlBar.hasFocus()) urlBar.setText(url)
+                    progress.visibility = View.GONE
+                }
             }
 
             @TargetApi(26)
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                // Low RAM killed the renderer: rebuild instead of crashing.
-                recreate()
+                // Low RAM killed the renderer: rebuild this tab instead of crashing.
+                val idx = tabs.indexOf(tab)
+                val wasCur = idx == curIdx
+                destroyWeb(tab)
+                if (wasCur && idx >= 0) {
+                    curIdx = -1
+                    selectTab(idx)
+                }
                 return true
             }
         }
 
-        web.webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView, p: Int) { progress.progress = p }
+        w.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView, p: Int) {
+                tab.prog = p
+                if (isCur(tab)) progress.progress = p
+            }
+
+            override fun onReceivedTitle(view: WebView, title: String?) {
+                tab.title = title ?: ""
+            }
 
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
                 if (customView != null) { callback.onCustomViewHidden(); return }
@@ -234,7 +590,8 @@ class MainActivity : Activity() {
             }
         }
 
-        web.setDownloadListener { url, _, cd, mime, _ -> download(url, cd, mime) }
+        w.setDownloadListener { url, _, cd, mime, _ -> download(url, cd, mime) }
+        return w
     }
 
     private fun isAd(host: String?): Boolean {
@@ -341,6 +698,10 @@ class MainActivity : Activity() {
 
     private fun showMenu(anchor: View) {
         val m = PopupMenu(this, anchor)
+        m.menu.add(0, 8, 0, "New tab")
+        m.menu.add(0, 9, 0, "Forward")
+        m.menu.add(0, 10, 0, if (curTab()?.loading == true) "Stop" else "Reload")
+        m.menu.add(0, 11, 0, "Home")
         m.menu.add(0, 7, 0, "Downloads")
         m.menu.add(0, 1, 0, "Desktop site").setCheckable(true).isChecked = prefs.getBoolean("desktop", false)
         m.menu.add(0, 2, 1, "Data saver (no images)").setCheckable(true).isChecked = prefs.getBoolean("noimg", false)
@@ -353,13 +714,13 @@ class MainActivity : Activity() {
                 1 -> {
                     val on = !prefs.getBoolean("desktop", false)
                     prefs.edit().putBoolean("desktop", on).apply()
-                    web.settings.userAgentString = if (on) DESKTOP_UA else null
+                    for (t in tabs) t.web?.settings?.userAgentString = if (on) DESKTOP_UA else null
                     web.reload()
                 }
                 2 -> {
                     val on = !prefs.getBoolean("noimg", false)
                     prefs.edit().putBoolean("noimg", on).apply()
-                    web.settings.loadsImagesAutomatically = !on
+                    for (t in tabs) t.web?.settings?.loadsImagesAutomatically = !on
                     web.reload()
                 }
                 3 -> {
@@ -376,6 +737,10 @@ class MainActivity : Activity() {
                 }
                 6 -> finish()
                 7 -> showDownloads()
+                8 -> newTab()
+                9 -> if (web.canGoForward()) web.goForward()
+                10 -> if (curTab()?.loading == true) web.stopLoading() else web.reload()
+                11 -> load(HOME)
             }
             true
         }
@@ -460,7 +825,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         )
         prow.addView(TextView(this).apply {
-            text = profile.name + "  \u203A"; textSize = 15f; setTextColor(0xFFE53935.toInt())
+            text = profile.name + "  ›"; textSize = 15f; setTextColor(0xFFE53935.toInt())
         })
         selectable(prow)
         prow.setOnClickListener { dlg?.dismiss(); showProfiles() }
@@ -510,7 +875,7 @@ class MainActivity : Activity() {
         val list = Profiles.all(this)
         val cur = profile.id
         val items = ArrayList<String>()
-        for (p in list) items.add((if (p.id == cur) "\u2713  " else "      ") + p.name)
+        for (p in list) items.add((if (p.id == cur) "✓  " else "      ") + p.name)
         items.add("+  Create new profile")
         AlertDialog.Builder(this).setTitle("Profiles")
             .setItems(items.toTypedArray()) { _, i ->
@@ -560,12 +925,13 @@ class MainActivity : Activity() {
     }
 
     private fun switchProfile(id: String) {
+        saveTabs()
         Profiles.setActive(this, id)
         CookieManager.getInstance().flush()
         toast("Switching profile…")
         // Each profile has its own WebView data dir, which is fixed per process,
         // so the browser process restarts into the chosen profile (fresh, separate data).
-        web.postDelayed({
+        container.postDelayed({
             val next = Intent.makeRestartActivityTask(ComponentName(this, MainActivity::class.java))
             startActivity(
                 Intent(this, RestartActivity::class.java)
@@ -647,14 +1013,19 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.dataString?.let { load(it) }
+        intent.dataString?.let {
+            hideTabs()
+            newTab(it)
+        }
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
             customView != null -> exitFullscreen()
-            web.canGoBack() -> web.goBack()
+            tabsOverlay.visibility == View.VISIBLE -> hideTabs()
+            curTab()?.web?.canGoBack() == true -> web.goBack()
+            tabs.size > 1 -> closeTab(curIdx)
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
     }
@@ -686,29 +1057,36 @@ class MainActivity : Activity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         // Drop in-memory cache when Android is short on RAM.
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) web.clearCache(false)
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        web.saveState(outState)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) curTab()?.web?.clearCache(false)
+        // Under real pressure, free background tabs (they reload when selected).
+        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE
+        ) {
+            val keep = curTab()
+            tabs.filter { it !== keep }.forEach { destroyWeb(it) }
+        }
     }
 
     override fun onPause() {
         super.onPause()
         CookieManager.getInstance().flush()
-        web.onPause()
-        web.pauseTimers()
+        saveTabs()
+        curTab()?.web?.let {
+            it.onPause()
+            it.pauseTimers()
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        web.onResume()
-        web.resumeTimers()
+        curTab()?.web?.let {
+            it.onResume()
+            it.resumeTimers()
+        }
     }
 
     override fun onDestroy() {
-        web.destroy()
+        for (t in tabs) destroyWeb(t)
         super.onDestroy()
     }
 }
