@@ -81,6 +81,12 @@ class Panels(private val m: MainActivity) {
         box.addView(divider())
 
         box.addView(Ui.row(m, R.drawable.ic_add, "New tab") { sheet.dismiss(); m.openNewTab() })
+        if (!m.incognito) {
+            box.addView(Ui.row(m, R.drawable.ic_incognito, "New incognito tab", "Nothing is saved") {
+                sheet.dismiss()
+                m.openIncognito()
+            })
+        }
         box.addView(Ui.row(m, R.drawable.ic_download, "Downloads") { sheet.dismiss(); downloads() })
         val nv = tab.sniffed.size
         box.addView(Ui.row(
@@ -103,7 +109,18 @@ class Panels(private val m: MainActivity) {
             m.web.clearCache(true)
             m.snack("Cache cleared")
         })
-        box.addView(Ui.row(m, R.drawable.ic_exit, "Exit") { m.finish() })
+        if (m.incognito) {
+            box.addView(Ui.row(m, R.drawable.ic_person, "Normal browser", "Incognito tabs stay open") {
+                sheet.dismiss()
+                m.openNormal()
+            })
+            box.addView(Ui.row(m, R.drawable.ic_exit, "Close incognito", "Deletes this session's data") {
+                sheet.dismiss()
+                m.endIncognito()
+            })
+        } else {
+            box.addView(Ui.row(m, R.drawable.ic_exit, "Exit") { m.finish() })
+        }
         sheet.show(box)
     }
 
@@ -134,7 +151,7 @@ class Panels(private val m: MainActivity) {
 
         val box = Ui.column(m)
         box.addView(Ui.title(m, host ?: "Site settings"))
-        box.addView(Ui.row(m, R.drawable.ic_person, "Profile", null,
+        if (!m.incognito) box.addView(Ui.row(m, R.drawable.ic_person, "Profile", null,
             TextView(m).apply {
                 text = m.profile.name
                 textSize = 14f

@@ -37,10 +37,29 @@ object M3 {
     var inverseSurface = 0; var inverseOnSurface = 0
     var error = 0
 
-    fun init(ctx: Context) {
+    fun init(ctx: Context, incognito: Boolean = false) {
+        if (incognito) {
+            dark = true
+            incognitoPalette()
+            return
+        }
         dark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
         if (Build.VERSION.SDK_INT >= 31) monet(ctx) else fallback()
+    }
+
+    /** Always-dark neutral palette with a violet accent, so incognito is unmistakable. */
+    private fun incognitoPalette() {
+        primary = 0xFFD0BCFF.toInt(); onPrimary = 0xFF381E72.toInt()
+        primaryContainer = 0xFF4F378B.toInt(); onPrimaryContainer = 0xFFEADDFF.toInt()
+        secondaryContainer = 0xFF4A4458.toInt(); onSecondaryContainer = 0xFFE8DEF8.toInt()
+        surface = 0xFF141218.toInt(); surfaceLow = 0xFF1D1B20.toInt()
+        surfaceContainer = 0xFF211F26.toInt(); surfaceHigh = 0xFF2B2930.toInt()
+        surfaceHighest = 0xFF36343B.toInt()
+        onSurface = 0xFFE6E0E9.toInt(); onSurfaceVariant = 0xFFCAC4D0.toInt()
+        outline = 0xFF938F99.toInt(); outlineVariant = 0xFF49454F.toInt()
+        inverseSurface = 0xFFE6E0E9.toInt(); inverseOnSurface = 0xFF322F35.toInt()
+        error = 0xFFF2B8B5.toInt()
     }
 
     @TargetApi(31)

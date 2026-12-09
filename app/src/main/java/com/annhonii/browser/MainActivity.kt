@@ -62,7 +62,10 @@ import kotlin.math.min
 
 private typealias FP = FrameLayout.LayoutParams
 
-class MainActivity : Activity(), TabGrid.Host {
+open class MainActivity : Activity(), TabGrid.Host {
+
+    /** True in IncognitoActivity: separate process + separate WebView data, nothing is saved. */
+    internal open val incognito: Boolean get() = false
 
     private val tabs = ArrayList<Tab>()
     private var curIdx = -1
@@ -96,10 +99,10 @@ class MainActivity : Activity(), TabGrid.Host {
     private var swipeTarget = -1
     private val ui = Handler(Looper.getMainLooper())
 
-    internal val profile by lazy { Profiles.active(this) }
+    internal val profile by lazy { if (incognito) Profiles.P("incognito", "Incognito") else Profiles.active(this) }
     internal val permPrefs by lazy { getSharedPreferences("perm_${profile.id}", MODE_PRIVATE) }
     private val tabPrefs by lazy { getSharedPreferences("tabs_${profile.id}", MODE_PRIVATE) }
-    internal val prefs by lazy { getSharedPreferences("bro", MODE_PRIVATE) }
+    internal val prefs by lazy { getSharedPreferences(if (incognito) "bro_incognito" else "bro", MODE_PRIVATE) }
     private val blobBridge by lazy { BlobBridge(this) { msg -> runOnUiThread { snack(msg) } } }
 
     internal val web: WebView get() = ensureWeb(tabs[curIdx])
@@ -131,7 +134,8 @@ class MainActivity : Activity(), TabGrid.Host {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        M3.init(this)
+        M3.init(this, incognito)
+        if (incognito) startIncognitoSession()
         StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().build())
         buildUi()
         panels = Panels(this)
@@ -187,6 +191,10 @@ class MainActivity : Activity(), TabGrid.Host {
         }
         siteBtn.addView(icon(R.drawable.ic_tune, M3.onSecondaryContainer), FP(dp(20), dp(20), Gravity.CENTER))
         pillRow.addView(siteBtn, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginStart = dp(8) })
+        if (incognito) {
+            pillRow.addView(icon(R.drawable.ic_incognito, M3.primary),
+                LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginStart = dp(8) })
+        }
 
         urlBar = EditText(this).apply {
             background = null
@@ -394,7 +402,62 @@ class MainActivity : Activity(), TabGrid.Host {
 
     private fun isCur(t: Tab) = tabs.getOrNull(curIdx) === t
 
+    /** Clean slate for a new incognito session. */
+    private fun startIncognitoSession() {
+        Incognito.wipeLive(this)
+        getSharedPreferences("perm_incognito", MODE_PRIVATE).edit().clear().commit()
+        // Start from the normal browser's settings (ad blocker, data saver ...) but never write back to them.
+        val e = prefs.edit().clear()
+        for ((k, v) in getSharedPreferences("bro", MODE_PRIVATE).all) {
+            when (v) {
+                is Boolean -> e.putBoolean(k, v)
+                is String -> e.putString(k, v)
+                is Int -> e.putInt(k, v)
+                is Long -> e.putLong(k, v)
+                is Float -> e.putFloat(k, v)
+            }
+        }
+        e.commit()
+    }
+
+    private fun wipeIncognito() {
+        Incognito.wipeLive(this)
+        getSharedPreferences("perm_incognito", MODE_PRIVATE).edit().clear().commit()
+        Incognito.wipeFiles(this)
+    }
+
+    /** Ends the incognito session: all its data is deleted and its process stops. */
+    internal fun endIncognito() {
+        if (!incognito) return
+        if (DownloadService.tasks.any { it.state == DownloadService.STATE_RUNNING }) {
+            panels.confirm("Close incognito?", "Downloads in progress will stop.", "Close") { finishAndRemoveTask() }
+        } else {
+            finishAndRemoveTask()
+        }
+    }
+
+    internal fun openIncognito() {
+        if (!Incognito.supported) {
+            snack("Incognito needs Android 9 or newer")
+            return
+        }
+        startActivity(Intent(this, IncognitoActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    internal fun openNormal() {
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
     private fun initTabs(fresh: Boolean) {
+        if (incognito) {
+            // Nothing is restored in incognito: always one empty tab.
+            tabs.add(Tab(START_URL))
+            val data = if (fresh) intent?.dataString else null
+            if (data != null) tabs.add(Tab(data))
+            updateTabCount()
+            selectTab(tabs.lastIndex)
+            return
+        }
         val groupMap = HashMap<String, TabGroup>()
         try {
             val ga = JSONArray(tabPrefs.getString("groups", "[]"))
@@ -434,7 +497,7 @@ class MainActivity : Activity(), TabGrid.Host {
     }
 
     private fun saveTabs() {
-        if (tabs.isEmpty()) return
+        if (incognito || tabs.isEmpty()) return
         val a = JSONArray()
         val ga = JSONArray()
         val seen = HashSet<TabGroup>()
@@ -460,7 +523,7 @@ class MainActivity : Activity(), TabGrid.Host {
     }
 
     private fun loadInto(w: WebView, url: String) {
-        if (url == START_URL) w.loadDataWithBaseURL(START_URL, StartPage.html(), "text/html", "utf-8", START_URL)
+        if (url == START_URL) w.loadDataWithBaseURL(START_URL, StartPage.html(incognito), "text/html", "utf-8", START_URL)
         else w.loadUrl(url)
     }
 
@@ -1182,6 +1245,7 @@ class MainActivity : Activity(), TabGrid.Host {
             urlBar.hasFocus() -> { urlBar.clearFocus(); hideKeyboard(); curTab()?.web?.requestFocus() }
             curTab()?.web?.canGoBack() == true -> web.goBack()
             tabs.size > 1 -> closeCurrentAnimated()
+            incognito -> endIncognito()
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
     }
@@ -1244,6 +1308,11 @@ class MainActivity : Activity(), TabGrid.Host {
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
         for (t in tabs) destroyWeb(t)
+        if (incognito) {
+            wipeIncognito()
+            // The whole incognito process goes away with the session.
+            if (isFinishing) Handler(Looper.getMainLooper()).postDelayed({ Process.killProcess(Process.myPid()) }, 500)
+        }
         super.onDestroy()
     }
 }

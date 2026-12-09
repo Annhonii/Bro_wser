@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicLong
  * - Failed chunks retry with backoff and resume from the exact byte.
  * - Wake lock + high-performance Wi-Fi lock keep full speed with the screen off.
  */
-class DownloadService : Service() {
+open class DownloadService : Service() {
 
     class Task(
         val id: Int, val url: String, val name: String, val mime: String?,
@@ -69,10 +69,11 @@ class DownloadService : Service() {
         private const val MAX_CONN = 16
         private const val BUF = 256 * 1024
         val tasks = CopyOnWriteArrayList<Task>()
-        private val ids = AtomicInteger(100)
+        // The incognito process gets its own id range so its notifications never collide with the normal ones.
+        private val ids = AtomicInteger(if (Incognito.inProcess()) 5000 else 100)
 
         fun start(ctx: Context, url: String, name: String, mime: String?, ua: String, cookie: String?, referer: String?) {
-            val i = Intent(ctx, DownloadService::class.java)
+            val i = Intent(ctx, if (Incognito.inProcess()) IncognitoDownloadService::class.java else DownloadService::class.java)
                 .putExtra("url", url).putExtra("name", name).putExtra("mime", mime)
                 .putExtra("ua", ua).putExtra("cookie", cookie).putExtra("referer", referer)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
@@ -98,6 +99,7 @@ class DownloadService : Service() {
     private val pool = Executors.newCachedThreadPool()
     private val ticker = Executors.newSingleThreadScheduledExecutor()
     private val active = AtomicInteger()
+    private val fgId = if (Incognito.inProcess()) 2 else 1
     @Volatile private var lastStartId = 0
     private lateinit var nm: NotificationManager
     private var wake: PowerManager.WakeLock? = null
@@ -130,7 +132,7 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
-        startForeground(1, builder().setContentTitle("Bro_wser downloads")
+        startForeground(fgId, builder().setContentTitle("Bro_wser downloads")
             .setSmallIcon(android.R.drawable.stat_sys_download).build())
         if (intent?.action == ACTION_CANCEL) {
             cancel(intent.getIntExtra("id", -1))
@@ -346,7 +348,7 @@ class DownloadService : Service() {
                 val d = t.done.get()
                 val pct = if (t.total > 0) (d * 100 / t.total).toInt() else 0
                 val size = if (t.total > 0) " / " + fmt(t.total) else ""
-                val cancelIntent = Intent(this, DownloadService::class.java)
+                val cancelIntent = Intent(this, javaClass)
                     .setAction(ACTION_CANCEL).putExtra("id", t.id)
                 val cancelPi = if (Build.VERSION.SDK_INT >= 26)
                     PendingIntent.getForegroundService(this, t.id, cancelIntent, piFlags)
@@ -405,3 +407,6 @@ class DownloadService : Service() {
         super.onDestroy()
     }
 }
+
+/** Same downloader, but running inside the incognito process so incognito downloads stay in that session. */
+class IncognitoDownloadService : DownloadService()
