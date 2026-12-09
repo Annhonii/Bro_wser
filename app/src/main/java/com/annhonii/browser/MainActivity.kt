@@ -4,7 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.annotation.TargetApi
 import android.app.Activity
-import android.app.DownloadManager
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ComponentCallbacks2
 import android.content.Intent
@@ -13,7 +13,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
+import android.os.StrictMode
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -59,6 +59,7 @@ class MainActivity : Activity() {
         private const val SEARCH = "https://www.google.com/search?q="
         private const val REQ_FILE = 1
         private const val REQ_STORAGE = 2
+        private const val REQ_NOTIF = 3
         private const val DESKTOP_UA =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
@@ -77,6 +78,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().build())
         setContentView(R.layout.activity_main)
         web = findViewById(R.id.web)
         urlBar = findViewById(R.id.urlBar)
@@ -236,24 +238,59 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_STORAGE)
             return
         }
-        try {
-            val name = URLUtil.guessFileName(url, cd, mime)
-            val req = DownloadManager.Request(Uri.parse(url)).apply {
-                mime?.let { setMimeType(it) }
-                CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
-                addRequestHeader("User-Agent", web.settings.userAgentString)
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-            }
-            (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
-            toast("Downloading $name")
-        } catch (e: Exception) {
-            toast("Download failed")
+        if (url.startsWith("blob:") || url.startsWith("data:")) {
+            toast("This download type isn't supported yet")
+            return
         }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
+        }
+        val name = URLUtil.guessFileName(url, cd, mime)
+        DownloadService.start(
+            this, url, name, mime, web.settings.userAgentString,
+            CookieManager.getInstance().getCookie(url), web.url
+        )
+        toast("Downloading $name")
+    }
+
+    private fun showDownloads() {
+        val list = DownloadService.tasks.toList()
+        if (list.isEmpty()) { toast("No downloads yet"); return }
+        val labels = list.map { t ->
+            val st = when (t.state) {
+                DownloadService.STATE_RUNNING -> {
+                    val d = t.done.get()
+                    (if (t.total > 0) "${d * 100 / t.total}%" else DownloadService.fmt(d)) +
+                            " · ${DownloadService.fmt(t.speed)}/s"
+                }
+                DownloadService.STATE_DONE -> "Done · ${DownloadService.fmt(t.done.get())}"
+                DownloadService.STATE_FAILED -> "Failed"
+                else -> "Cancelled"
+            }
+            "${t.name}\n$st"
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Downloads").setItems(labels) { _, i ->
+            val t = list[i]
+            when (t.state) {
+                DownloadService.STATE_RUNNING -> AlertDialog.Builder(this)
+                    .setMessage("Cancel ${t.name}?")
+                    .setPositiveButton("Cancel download") { _, _ -> DownloadService.cancel(t.id) }
+                    .setNegativeButton("Keep", null).show()
+                DownloadService.STATE_DONE -> try {
+                    DownloadService.openIntent(t)?.let { startActivity(it) }
+                } catch (e: ActivityNotFoundException) {
+                    toast("No app to open this file")
+                }
+                else -> {}
+            }
+        }.setNegativeButton("Close", null).show()
     }
 
     private fun showMenu(anchor: View) {
         val m = PopupMenu(this, anchor)
+        m.menu.add(0, 7, 0, "Downloads")
         m.menu.add(0, 1, 0, "Desktop site").setCheckable(true).isChecked = prefs.getBoolean("desktop", false)
         m.menu.add(0, 2, 1, "Data saver (no images)").setCheckable(true).isChecked = prefs.getBoolean("noimg", false)
         m.menu.add(0, 3, 2, "Ad blocker").setCheckable(true).isChecked = prefs.getBoolean("adblock", true)
@@ -288,6 +325,7 @@ class MainActivity : Activity() {
                     toast("Data cleared")
                 }
                 6 -> finish()
+                7 -> showDownloads()
             }
             true
         }
