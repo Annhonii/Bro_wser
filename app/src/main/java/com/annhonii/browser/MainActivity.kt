@@ -369,7 +369,15 @@ class MainActivity : Activity(), TabGrid.Host {
         }.start()
     }
 
+    /** The tab pill gets an outline in the colour of the current tab's group. */
+    private fun refreshPill() {
+        val g = curTab()?.group
+        tabsPill.background = if (g != null) rr(M3.primaryContainer, dpf(24f), g.color, dp(2))
+        else rr(M3.primaryContainer, dpf(24f))
+    }
+
     private fun updateTabCount(anim: Boolean = false) {
+        refreshPill()
         val n = tabs.size.toString()
         if (countTv.text.toString() == n) return
         if (!anim) { countTv.text = n; return }
@@ -387,12 +395,25 @@ class MainActivity : Activity(), TabGrid.Host {
     private fun isCur(t: Tab) = tabs.getOrNull(curIdx) === t
 
     private fun initTabs(fresh: Boolean) {
+        val groupMap = HashMap<String, TabGroup>()
+        try {
+            val ga = JSONArray(tabPrefs.getString("groups", "[]"))
+            for (k in 0 until ga.length()) {
+                val o = ga.getJSONObject(k)
+                val id = o.getString("id")
+                groupMap[id] = TabGroup(id, o.optString("n", ""), o.optInt("c", GroupColors.list[0]))
+            }
+        } catch (_: Exception) {
+            groupMap.clear()
+        }
         try {
             val a = JSONArray(tabPrefs.getString("list", "[]"))
             for (k in 0 until a.length()) {
                 val o = a.getJSONObject(k)
                 val t = Tab(o.optString("u", START_URL).ifEmpty { START_URL })
                 t.title = o.optString("t", "")
+                val gid = o.optString("g", "")
+                if (gid.isNotEmpty()) t.group = groupMap[gid]
                 tabs.add(t)
             }
         } catch (_: Exception) {
@@ -415,11 +436,19 @@ class MainActivity : Activity(), TabGrid.Host {
     private fun saveTabs() {
         if (tabs.isEmpty()) return
         val a = JSONArray()
+        val ga = JSONArray()
+        val seen = HashSet<TabGroup>()
         for (t in tabs) {
             val u = t.web?.url?.takeIf { it.startsWith("http") || it.startsWith("about:") } ?: t.url ?: START_URL
-            a.put(JSONObject().put("u", u).put("t", t.title))
+            val o = JSONObject().put("u", u).put("t", t.title)
+            t.group?.let { g ->
+                o.put("g", g.id)
+                if (seen.add(g)) ga.put(JSONObject().put("id", g.id).put("n", g.name).put("c", g.color))
+            }
+            a.put(o)
         }
-        tabPrefs.edit().putString("list", a.toString()).putInt("cur", max(curIdx, 0)).apply()
+        tabPrefs.edit().putString("list", a.toString()).putString("groups", ga.toString())
+            .putInt("cur", max(curIdx, 0)).apply()
     }
 
     private fun ensureWeb(t: Tab): WebView {
@@ -576,6 +605,81 @@ class MainActivity : Activity(), TabGrid.Host {
         tabs.add(Tab(START_URL))
         updateTabCount()
         return tabs.lastIndex
+    }
+
+    override fun gridSheet(): Sheet = sheet
+
+    /** Runs [block] (which may reorder tabs) and keeps curIdx pointing at the same tab. */
+    private fun keepCur(block: () -> Unit) {
+        val c = curTab()
+        block()
+        if (c != null) {
+            val i = tabs.indexOf(c)
+            if (i >= 0) curIdx = i
+        }
+    }
+
+    /** Puts [t] into group [g], right after the group's last tab (groups stay contiguous). */
+    private fun placeInGroup(t: Tab, g: TabGroup) {
+        tabs.remove(t)
+        t.group = g
+        val last = tabs.indexOfLast { it.group === g }
+        tabs.add(if (last >= 0) last + 1 else tabs.size, t)
+    }
+
+    override fun gridGroupNew(t: Tab, name: String, color: Int): TabGroup {
+        val g = TabGroup("g" + java.lang.Long.toString(System.nanoTime(), 36), name, color)
+        t.group = g
+        saveTabs()
+        refreshPill()
+        return g
+    }
+
+    override fun gridGroupAdd(t: Tab, g: TabGroup) {
+        keepCur { placeInGroup(t, g) }
+        saveTabs()
+        refreshPill()
+    }
+
+    override fun gridGroupRemove(t: Tab) {
+        val g = t.group ?: return
+        keepCur {
+            val i = tabs.indexOf(t)
+            tabs.removeAt(i)
+            t.group = null
+            val last = tabs.indexOfLast { it.group === g }
+            tabs.add(if (last >= 0) last + 1 else i, t)
+        }
+        saveTabs()
+        refreshPill()
+    }
+
+    override fun gridUngroup(g: TabGroup) {
+        for (t in tabs) if (t.group === g) t.group = null
+        saveTabs()
+        refreshPill()
+    }
+
+    override fun gridCloseGroup(g: TabGroup): Boolean {
+        var emptied = false
+        for (t in tabs.filter { it.group === g }) {
+            if (removeTab(tabs.indexOf(t))) emptied = true
+        }
+        saveTabs()
+        return emptied
+    }
+
+    override fun gridNewInGroup(g: TabGroup): Int {
+        val t = Tab(START_URL)
+        keepCur { placeInGroup(t, g) }
+        updateTabCount()
+        saveTabs()
+        return tabs.indexOf(t)
+    }
+
+    override fun gridChanged() {
+        saveTabs()
+        refreshPill()
     }
 
     override fun gridShown() { mainUi.visibility = View.INVISIBLE }
