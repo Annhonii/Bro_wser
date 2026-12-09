@@ -67,6 +67,8 @@ class MainActivity : Activity() {
         var loading = false
         var prog = 0
         var lastUse = 0L
+        /** Video-looking URLs seen in this tab's network traffic (filled from a background thread). */
+        val sniffed = java.util.concurrent.CopyOnWriteArrayList<String>()
     }
 
     private val tabs = ArrayList<Tab>()
@@ -482,14 +484,19 @@ class MainActivity : Activity() {
                 handleScheme(req.url.toString())
 
             override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
-                if (!prefs.getBoolean("adblock", true)) return null
-                return if (isAd(req.url.host)) EMPTY else null
+                if (prefs.getBoolean("adblock", true) && isAd(req.url.host)) return EMPTY
+                val u = req.url.toString()
+                if (Videos.looksLikeVideo(u) && tab.sniffed.size < 50 &&
+                    tab.sniffed.none { Videos.key(it) == Videos.key(u) }
+                ) tab.sniffed.add(u)
+                return null
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 tab.loading = true
                 tab.url = url
                 tab.title = ""
+                tab.sniffed.clear()
                 if (isCur(tab)) {
                     if (!urlBar.hasFocus()) urlBar.setText(url)
                     progress.visibility = View.VISIBLE
@@ -638,11 +645,11 @@ class MainActivity : Activity() {
         web.requestFocus()
     }
 
-    private fun download(url: String, cd: String?, mime: String?) {
+    private fun download(url: String, cd: String?, mime: String?, fname: String? = null) {
         if (Build.VERSION.SDK_INT >= 23 && Build.VERSION.SDK_INT <= 28 &&
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
         ) {
-            pendingDownload = arrayOf(url, cd, mime)
+            pendingDownload = arrayOf(url, cd, mime, fname)
             requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_STORAGE)
             return
         }
@@ -655,7 +662,7 @@ class MainActivity : Activity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
         }
-        val name = URLUtil.guessFileName(url, cd, mime)
+        val name = fname ?: URLUtil.guessFileName(url, cd, mime)
         DownloadService.start(
             this, url, name, mime, web.settings.userAgentString,
             CookieManager.getInstance().getCookie(url), web.url
@@ -703,6 +710,8 @@ class MainActivity : Activity() {
         m.menu.add(0, 10, 0, if (curTab()?.loading == true) "Stop" else "Reload")
         m.menu.add(0, 11, 0, "Home")
         m.menu.add(0, 7, 0, "Downloads")
+        val nv = curTab()?.sniffed?.size ?: 0
+        m.menu.add(0, 12, 0, if (nv > 0) "Download video ($nv)" else "Download video")
         m.menu.add(0, 1, 0, "Desktop site").setCheckable(true).isChecked = prefs.getBoolean("desktop", false)
         m.menu.add(0, 2, 1, "Data saver (no images)").setCheckable(true).isChecked = prefs.getBoolean("noimg", false)
         m.menu.add(0, 3, 2, "Ad blocker").setCheckable(true).isChecked = prefs.getBoolean("adblock", true)
@@ -737,6 +746,7 @@ class MainActivity : Activity() {
                 }
                 6 -> finish()
                 7 -> showDownloads()
+                12 -> showVideos()
                 8 -> newTab()
                 9 -> if (web.canGoForward()) web.goForward()
                 10 -> if (curTab()?.loading == true) web.stopLoading() else web.reload()
@@ -745,6 +755,160 @@ class MainActivity : Activity() {
             true
         }
         m.show()
+    }
+
+
+    // ---------- Video downloader ----------
+
+    /** Scans the page for <video> elements, merges them with videos seen on the network, shows the list. */
+    private fun showVideos() {
+        val tab = curTab() ?: return
+        web.evaluateJavascript(Videos.SCAN_JS) { raw ->
+            if (isFinishing || curTab() !== tab) return@evaluateJavascript
+            val map = LinkedHashMap<String, Videos.Item>()
+            var blobOnly = false
+            for (v in Videos.parseScan(raw)) {
+                if (v.url.startsWith("blob:")) { blobOnly = true; continue }
+                if (!v.url.startsWith("http")) continue
+                map[Videos.key(v.url)] = v
+            }
+            for (u in tab.sniffed) {
+                val k = Videos.key(u)
+                if (k !in map) map[k] = Videos.Item(u)
+            }
+            presentVideos(map.values.sortedByDescending { it.playing }, blobOnly)
+        }
+    }
+
+    private fun presentVideos(items: List<Videos.Item>, blobOnly: Boolean) {
+        if (items.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Download video")
+                .setMessage(
+                    if (blobOnly) "A video was found, but it is a protected/streaming type that can't be saved directly."
+                    else "No video found yet. Press play on the video for a few seconds, then try again."
+                )
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        val ua = web.settings.userAgentString
+        val ref = web.url
+        var dlg: AlertDialog? = null
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (v in items) box.addView(videoRow(v, ua, ref) { dlg })
+        val sv = ScrollView(this)
+        sv.addView(box)
+        val d = AlertDialog.Builder(this)
+            .setTitle("Videos on this page (${items.size})")
+            .setView(sv)
+            .setNegativeButton("Close", null)
+            .create()
+        dlg = d
+        d.show()
+    }
+
+    private fun videoInfo(v: Videos.Item): String {
+        val p = ArrayList<String>()
+        if (v.playing) p.add("▶ Playing now")
+        if (v.duration > 0) p.add(Videos.fmtDur(v.duration))
+        if (v.h > 0) p.add("${v.w}x${v.h}")
+        val e = Videos.ext(v.url)
+        p.add(if (e.isNotEmpty()) e.uppercase() else (v.mime ?: "video").substringAfter('/').uppercase())
+        if (v.size > 0) p.add(DownloadService.fmt(v.size))
+        return p.joinToString(" · ")
+    }
+
+    private fun videoName(v: Videos.Item): String =
+        v.title.ifEmpty { URLUtil.guessFileName(v.url, null, null) }
+
+    /** File name for the saved video: the video's own title if it has one, else the name from the URL. */
+    private fun videoFileName(v: Videos.Item): String {
+        val base = URLUtil.guessFileName(v.url, null, v.mime)
+        val e = base.substringAfterLast('.', "").lowercase().let { if (it in Videos.EXT) it else "mp4" }
+        val t = v.title.trim()
+        if (t.isEmpty()) return base
+        val safe = t.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), "_").take(80)
+        return if (safe.endsWith(".$e", true)) safe else "$safe.$e"
+    }
+
+    private fun videoRow(v: Videos.Item, ua: String, ref: String?, dlg: () -> AlertDialog?): View {
+        val stream = Videos.isStream(v.url)
+        val cookie = CookieManager.getInstance().getCookie(v.url)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(10), dp(12), dp(10))
+        }
+        val thumb = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(0xFF222222.toInt())
+        }
+        row.addView(thumb, LinearLayout.LayoutParams(dp(96), dp(64)))
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+        }
+        col.addView(TextView(this).apply {
+            text = videoName(v)
+            textSize = 14f
+            setTextColor(0xFF111111.toInt())
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        val info = TextView(this).apply {
+            text = videoInfo(v)
+            textSize = 12f
+            setTextColor(if (v.playing) 0xFFE53935.toInt() else 0xFF666666.toInt())
+        }
+        col.addView(info)
+        row.addView(col, LinearLayout.LayoutParams(0, WRAP, 1f))
+
+        val btn = TextView(this).apply {
+            text = if (stream) "Stream" else "Download"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(if (stream) 0xFF9E9E9E.toInt() else 0xFFE53935.toInt())
+            }
+        }
+        btn.setOnClickListener {
+            if (stream) {
+                toast("Streaming (HLS/DASH) videos can't be downloaded yet")
+            } else {
+                download(v.url, null, v.mime?.takeIf { it.startsWith("video/") }, videoFileName(v))
+                btn.text = "✓ Started"
+                btn.isEnabled = false
+                btn.alpha = 0.6f
+            }
+        }
+        row.addView(btn)
+
+        // Tap the row to see which video on the page this is (it gets a red outline).
+        row.setOnClickListener {
+            if (v.domIndex >= 0) {
+                dlg()?.dismiss()
+                web.evaluateJavascript(Videos.highlightJs(v.domIndex), null)
+            } else toast("Found on: " + (Uri.parse(v.url).host ?: v.url))
+        }
+
+        // Size/type and thumbnail load in the background so the list opens instantly.
+        Thread {
+            if (!stream) {
+                Videos.fetchMeta(v, ua, cookie, ref)
+                runOnUiThread { if (!isFinishing) info.text = videoInfo(v) }
+            }
+            val bmp = Videos.fetchThumb(v, ua, cookie, ref)
+            runOnUiThread {
+                if (!isFinishing) {
+                    info.text = videoInfo(v)
+                    if (bmp != null) thumb.setImageBitmap(bmp)
+                }
+            }
+        }.start()
+        return row
     }
 
     // ---------- Site settings / permissions / profiles ----------
@@ -1049,7 +1213,7 @@ class MainActivity : Activity() {
             val p = pendingDownload
             pendingDownload = null
             if (p != null && results.isNotEmpty() && results[0] == PackageManager.PERMISSION_GRANTED) {
-                download(p[0]!!, p[1], p[2])
+                download(p[0]!!, p[1], p[2], p[3])
             } else toast("Storage permission needed to download")
         }
     }
