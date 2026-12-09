@@ -36,6 +36,16 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import java.io.ByteArrayInputStream
+import android.content.ComponentName
+import android.os.Process
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.ViewGroup
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
 
 class MainActivity : Activity() {
 
@@ -51,6 +61,9 @@ class MainActivity : Activity() {
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingDownload: Array<String?>? = null
     private var loading = false
+    private var pendingWeb: ((Boolean) -> Unit)? = null
+    private val profile by lazy { Profiles.active(this) }
+    private val permPrefs by lazy { getSharedPreferences("perm_${profile.id}", MODE_PRIVATE) }
 
     private val prefs by lazy { getSharedPreferences("bro", MODE_PRIVATE) }
 
@@ -60,6 +73,7 @@ class MainActivity : Activity() {
         private const val REQ_FILE = 1
         private const val REQ_STORAGE = 2
         private const val REQ_NOTIF = 3
+        private const val REQ_WEBPERM = 4
         private const val DESKTOP_UA =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
@@ -99,6 +113,7 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.btnHome).setOnClickListener { load(HOME) }
         btnReload.setOnClickListener { if (loading) web.stopLoading() else web.reload() }
         findViewById<View>(R.id.btnMenu).setOnClickListener { showMenu(it) }
+        findViewById<View>(R.id.btnSite).setOnClickListener { showSiteSettings() }
 
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
             load(intent?.dataString ?: HOME)
@@ -173,6 +188,38 @@ class MainActivity : Activity() {
             }
 
             override fun onHideCustomView() = exitFullscreen()
+
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String, callback: GeolocationPermissions.Callback
+            ) {
+                val host = Uri.parse(origin).host ?: origin
+                sitePermFlow(host, listOf("location"), listOf(Manifest.permission.ACCESS_FINE_LOCATION)) { ok ->
+                    callback.invoke(origin, ok, false)
+                }
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val host = request.origin.host ?: ""
+                val kinds = ArrayList<String>()
+                val os = ArrayList<String>()
+                val grant = ArrayList<String>()
+                for (r in request.resources) {
+                    when (r) {
+                        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> {
+                            kinds.add("camera"); os.add(Manifest.permission.CAMERA); grant.add(r)
+                        }
+                        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> {
+                            kinds.add("microphone"); os.add(Manifest.permission.RECORD_AUDIO); grant.add(r)
+                        }
+                        PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID -> grant.add(r)
+                    }
+                }
+                if (grant.isEmpty()) { request.deny(); return }
+                if (kinds.isEmpty()) { request.grant(grant.toTypedArray()); return }
+                sitePermFlow(host, kinds, os) { ok ->
+                    if (ok) request.grant(grant.toTypedArray()) else request.deny()
+                }
+            }
 
             override fun onShowFileChooser(
                 view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams
@@ -295,7 +342,7 @@ class MainActivity : Activity() {
         m.menu.add(0, 2, 1, "Data saver (no images)").setCheckable(true).isChecked = prefs.getBoolean("noimg", false)
         m.menu.add(0, 3, 2, "Ad blocker").setCheckable(true).isChecked = prefs.getBoolean("adblock", true)
         m.menu.add(0, 4, 3, "Share page")
-        m.menu.add(0, 5, 4, "Clear data")
+        m.menu.add(0, 5, 4, "Clear cache")
         m.menu.add(0, 6, 5, "Exit")
         m.setOnMenuItemClickListener {
             when (it.itemId) {
@@ -319,10 +366,9 @@ class MainActivity : Activity() {
                     type = "text/plain"; putExtra(Intent.EXTRA_TEXT, web.url)
                 }, "Share"))
                 5 -> {
-                    web.clearCache(true); web.clearHistory()
-                    CookieManager.getInstance().removeAllCookies(null)
-                    WebStorage.getInstance().deleteAllData()
-                    toast("Data cleared")
+                    // Cache only: cookies/logins are NOT touched.
+                    web.clearCache(true)
+                    toast("Cache cleared (logins kept)")
                 }
                 6 -> finish()
                 7 -> showDownloads()
@@ -330,6 +376,255 @@ class MainActivity : Activity() {
             true
         }
         m.show()
+    }
+
+    // ---------- Site settings / permissions / profiles ----------
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun selectable(v: View) {
+        val tv = TypedValue()
+        if (theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
+            v.setBackgroundResource(tv.resourceId)
+        }
+    }
+
+    private fun header(label: String) = TextView(this).apply {
+        text = label
+        textSize = 12f
+        setTextColor(0xFFE53935.toInt())
+        setPadding(dp(20), dp(16), dp(20), dp(4))
+    }
+
+    private fun row(title: String, sub: String?, onClick: () -> Unit): View {
+        val r = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        r.addView(TextView(this).apply { text = title; textSize = 16f; setTextColor(0xFF111111.toInt()) })
+        if (sub != null) {
+            r.addView(TextView(this).apply { text = sub; textSize = 13f; setTextColor(0xFF666666.toInt()) })
+        }
+        selectable(r)
+        r.setOnClickListener { onClick() }
+        return r
+    }
+
+    private fun permLabel(s: Int) = when (s) {
+        1 -> "Allowed"
+        0 -> "Blocked"
+        else -> "Ask every time"
+    }
+
+    private fun switchRow(title: String, host: String, kind: String): View {
+        val state = permPrefs.getInt("$host|$kind", -1)
+        val r = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(10), dp(20), dp(10))
+        }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(TextView(this).apply { text = title; textSize = 16f; setTextColor(0xFF111111.toInt()) })
+        val subTv = TextView(this).apply { text = permLabel(state); textSize = 13f; setTextColor(0xFF666666.toInt()) }
+        col.addView(subTv)
+        r.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val sw = Switch(this)
+        sw.isChecked = state == 1
+        sw.setOnCheckedChangeListener { _, on ->
+            permPrefs.edit().putInt("$host|$kind", if (on) 1 else 0).apply()
+            subTv.text = permLabel(if (on) 1 else 0)
+        }
+        r.addView(sw)
+        return r
+    }
+
+    private fun showSiteSettings() {
+        val url = web.url
+        val host: String? = try {
+            if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) Uri.parse(url).host else null
+        } catch (e: Exception) { null }
+        var dlg: AlertDialog? = null
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        val prow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(14))
+        }
+        prow.addView(
+            TextView(this).apply { text = "Profile"; textSize = 16f; setTextColor(0xFF111111.toInt()) },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        prow.addView(TextView(this).apply {
+            text = profile.name + "  \u203A"; textSize = 15f; setTextColor(0xFFE53935.toInt())
+        })
+        selectable(prow)
+        prow.setOnClickListener { dlg?.dismiss(); showProfiles() }
+        box.addView(prow)
+
+        if (host != null) {
+            box.addView(header("PERMISSIONS"))
+            box.addView(switchRow("Location", host, "location"))
+            box.addView(switchRow("Camera", host, "camera"))
+            box.addView(switchRow("Microphone", host, "microphone"))
+            box.addView(row("Reset permissions", "Back to \"Ask every time\"") {
+                permPrefs.edit().apply {
+                    remove("$host|location"); remove("$host|camera"); remove("$host|microphone")
+                }.apply()
+                dlg?.dismiss()
+                toast("Permissions reset")
+            })
+        }
+
+        box.addView(header("DATA"))
+        box.addView(row("Clear cache", "Frees space. Logins stay signed in") {
+            web.clearCache(true)
+            toast("Cache cleared (logins kept)")
+        })
+        if (host != null) {
+            box.addView(row("Clear site data", "Cookies & storage of $host. You will be signed out of this site") {
+                dlg?.dismiss()
+                AlertDialog.Builder(this)
+                    .setMessage("Clear cookies and storage for $host? You will be logged out of this site.")
+                    .setPositiveButton("Clear") { _, _ -> clearSiteData(host) }
+                    .setNegativeButton("Cancel", null).show()
+            })
+        }
+
+        val sv = ScrollView(this)
+        sv.addView(box)
+        val d = AlertDialog.Builder(this)
+            .setTitle(host ?: "Site settings")
+            .setView(sv)
+            .setNegativeButton("Close", null)
+            .create()
+        dlg = d
+        d.show()
+    }
+
+    private fun showProfiles() {
+        val list = Profiles.all(this)
+        val cur = profile.id
+        val items = ArrayList<String>()
+        for (p in list) items.add((if (p.id == cur) "\u2713  " else "      ") + p.name)
+        items.add("+  Create new profile")
+        AlertDialog.Builder(this).setTitle("Profiles")
+            .setItems(items.toTypedArray()) { _, i ->
+                if (i < list.size) {
+                    if (list[i].id != cur) confirmSwitch(list[i].id)
+                } else {
+                    showCreateProfile(list.size)
+                }
+            }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun showCreateProfile(count: Int) {
+        if (Build.VERSION.SDK_INT < 28) {
+            toast("Profiles need Android 9 or newer")
+            return
+        }
+        val input = EditText(this).apply {
+            setText("Profile ${count + 1}")
+            setSingleLine()
+            selectAll()
+        }
+        val wrap = LinearLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0) }
+        wrap.addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        AlertDialog.Builder(this).setTitle("New profile").setView(wrap)
+            .setPositiveButton("Create") { _, _ ->
+                val name = input.text.toString().trim().ifEmpty { "Profile ${count + 1}" }
+                val p = Profiles.create(this, name)
+                confirmSwitch(p.id)
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun confirmSwitch(id: String) {
+        if (Build.VERSION.SDK_INT < 28) {
+            toast("Profiles need Android 9 or newer")
+            return
+        }
+        if (DownloadService.tasks.any { it.state == DownloadService.STATE_RUNNING }) {
+            AlertDialog.Builder(this)
+                .setMessage("Downloads in progress will stop if you switch profile. Switch anyway?")
+                .setPositiveButton("Switch") { _, _ -> switchProfile(id) }
+                .setNegativeButton("Cancel", null).show()
+        } else {
+            switchProfile(id)
+        }
+    }
+
+    private fun switchProfile(id: String) {
+        Profiles.setActive(this, id)
+        CookieManager.getInstance().flush()
+        toast("Switching profile…")
+        // Each profile has its own WebView data dir, which is fixed per process,
+        // so the browser process restarts into the chosen profile (fresh, separate data).
+        web.postDelayed({
+            val next = Intent.makeRestartActivityTask(ComponentName(this, MainActivity::class.java))
+            startActivity(
+                Intent(this, RestartActivity::class.java)
+                    .putExtra("next", next).putExtra("pid", Process.myPid())
+            )
+            Runtime.getRuntime().exit(0)
+        }, 400)
+    }
+
+    private fun ensureOs(perms: List<String>, cb: (Boolean) -> Unit) {
+        if (Build.VERSION.SDK_INT < 23) { cb(true); return }
+        val missing = perms.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) { cb(true); return }
+        pendingWeb = cb
+        requestPermissions(missing.toTypedArray(), REQ_WEBPERM)
+    }
+
+    private fun sitePermFlow(host: String, kinds: List<String>, osPerms: List<String>, result: (Boolean) -> Unit) {
+        val states = kinds.map { permPrefs.getInt("$host|$it", -1) }
+        if (states.any { it == 0 }) { result(false); return }
+        if (states.all { it == 1 }) { ensureOs(osPerms, result); return }
+        AlertDialog.Builder(this).setTitle(host)
+            .setMessage("wants to use your " + kinds.joinToString(" and "))
+            .setPositiveButton("Allow") { _, _ ->
+                for (k in kinds) permPrefs.edit().putInt("$host|$k", 1).apply()
+                ensureOs(osPerms, result)
+            }
+            .setNegativeButton("Block") { _, _ ->
+                for (k in kinds) permPrefs.edit().putInt("$host|$k", 0).apply()
+                result(false)
+            }
+            .setOnCancelListener { result(false) }
+            .show()
+    }
+
+    private fun clearSiteData(host: String) {
+        val cm = CookieManager.getInstance()
+        val names = HashSet<String>()
+        for (u in listOf("https://$host", "http://$host")) {
+            cm.getCookie(u)?.split(";")?.forEach {
+                val n = it.substringBefore('=').trim()
+                if (n.isNotEmpty()) names.add(n)
+            }
+        }
+        val domains = ArrayList<String?>()
+        domains.add(null)
+        val parts = host.split('.')
+        for (i in 0 until parts.size - 1) domains.add("." + parts.drop(i).joinToString("."))
+        for (n in names) {
+            for (d in domains) {
+                cm.setCookie("https://$host", "$n=; Max-Age=0; Path=/; Secure" + (if (d != null) "; Domain=$d" else ""))
+            }
+        }
+        cm.flush()
+        WebStorage.getInstance().deleteOrigin("https://$host")
+        WebStorage.getInstance().deleteOrigin("http://$host")
+        web.evaluateJavascript(
+            "try{localStorage.clear();sessionStorage.clear();" +
+                    "if(indexedDB.databases)indexedDB.databases().then(function(a){a.forEach(function(d){indexedDB.deleteDatabase(d.name)})})}catch(e){}",
+            null
+        )
+        web.postDelayed({ web.reload() }, 300)
+        toast("Site data cleared")
     }
 
     private fun exitFullscreen() {
@@ -369,6 +664,12 @@ class MainActivity : Activity() {
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
+        if (requestCode == REQ_WEBPERM) {
+            val cb = pendingWeb
+            pendingWeb = null
+            cb?.invoke(results.isNotEmpty() && results.all { it == PackageManager.PERMISSION_GRANTED })
+            return
+        }
         if (requestCode == REQ_STORAGE) {
             val p = pendingDownload
             pendingDownload = null
@@ -391,6 +692,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        CookieManager.getInstance().flush()
         web.onPause()
         web.pauseTimers()
     }

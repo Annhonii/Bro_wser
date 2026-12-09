@@ -9,15 +9,26 @@
         <LinearLayout
             android:layout_width="match_parent" android:layout_height="52dp"
             android:background="#111111" android:gravity="center_vertical"
-            android:paddingStart="8dp" android:paddingEnd="8dp">
+            android:paddingStart="4dp" android:paddingEnd="4dp">
+            <ImageButton android:id="@+id/btnSite"
+                android:layout_width="40dp" android:layout_height="40dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Site settings" android:padding="8dp"
+                android:scaleType="fitCenter" android:src="@drawable/ic_tune" />
             <EditText android:id="@+id/urlBar"
-                android:layout_width="match_parent" android:layout_height="40dp"
+                android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1"
+                android:layout_marginStart="2dp" android:layout_marginEnd="2dp"
                 android:background="@drawable/url_bg"
                 android:hint="Search or type URL" android:textColorHint="#888888"
                 android:textColor="#FFFFFF" android:textSize="14sp"
                 android:paddingStart="16dp" android:paddingEnd="16dp"
                 android:imeOptions="actionGo" android:inputType="textUri"
                 android:selectAllOnFocus="true" android:singleLine="true" />
+            <ImageButton android:id="@+id/btnMenu"
+                android:layout_width="40dp" android:layout_height="40dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Menu" android:padding="8dp"
+                android:scaleType="fitCenter" android:src="@drawable/ic_more" />
         </LinearLayout>
 
         <ProgressBar android:id="@+id/progress"
@@ -36,7 +47,6 @@
             <TextView android:id="@+id/btnFwd" style="@style/NavBtn" android:text="›" />
             <TextView android:id="@+id/btnHome" style="@style/NavBtn" android:text="⌂" />
             <TextView android:id="@+id/btnReload" style="@style/NavBtn" android:text="⟳" />
-            <TextView android:id="@+id/btnMenu" style="@style/NavBtn" android:text="⋮" />
         </LinearLayout>
     </LinearLayout>
 
