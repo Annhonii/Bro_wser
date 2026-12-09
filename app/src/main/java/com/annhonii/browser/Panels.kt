@@ -8,17 +8,24 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.URLUtil
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
 private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -87,7 +94,14 @@ class Panels(private val m: MainActivity) {
                 m.openIncognito()
             })
         }
+        if (!m.incognito) {
+            box.addView(Ui.row(m, R.drawable.ic_history, "History") { sheet.dismiss(); history() })
+        }
         box.addView(Ui.row(m, R.drawable.ic_download, "Downloads") { sheet.dismiss(); downloads() })
+        box.addView(Ui.row(
+            m, R.drawable.ic_translate, "Translate page",
+            tab.translatedTo?.let { "Translated to $it" }
+        ) { sheet.dismiss(); translate() })
         val nv = tab.sniffed.size
         box.addView(Ui.row(
             m, R.drawable.ic_download, "Download video",
@@ -277,6 +291,153 @@ class Panels(private val m: MainActivity) {
                 m.ensureOs(osPerms, result)
             }))
         sheet.show(box) { if (!decided) result(false) }
+    }
+
+    // ---------- translate ----------
+
+    private fun tick(): View = ImageView(m).apply {
+        setImageResource(R.drawable.ic_check)
+        setColorFilter(M3.primary)
+    }
+
+    fun translate() {
+        val tab = m.curTab() ?: return
+        val box = Ui.column(m)
+        box.addView(Ui.title(m, "Translate page"))
+        if (!(tab.web?.url ?: "").startsWith("http")) {
+            box.addView(Ui.body(m, "Open a web page first, then translate it."))
+            sheet.show(box)
+            return
+        }
+        val done = tab.translatedTo
+        if (done != null) {
+            box.addView(Ui.row(m, R.drawable.ic_refresh, "Show original", "Translated to $done") {
+                sheet.dismiss()
+                m.showOriginal()
+            })
+        }
+        box.addView(Ui.switchRow(m, 0, "Offer to translate", "Suggest it when a page is in another language",
+            m.prefs.getBoolean("tl_offer", true)) { m.prefs.edit().putBoolean("tl_offer", it).apply() })
+        box.addView(Ui.section(m, "Translate to"))
+        val cur = m.prefs.getString("tl_target", null) ?: Translator.defaultCode()
+        for ((code, name) in Translator.languages) {
+            box.addView(Ui.row(m, 0, name, null, if (code == cur) tick() else null) {
+                sheet.dismiss()
+                m.translatePage(code, name)
+            })
+        }
+        sheet.show(box)
+    }
+
+    // ---------- history ----------
+
+    private fun startOfToday(): Long = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    private fun dayLabel(ts: Long): String {
+        val today = startOfToday()
+        return when {
+            ts >= today -> "Today"
+            ts >= today - 86_400_000L -> "Yesterday"
+            else -> SimpleDateFormat("EEE, d MMM yyyy", Locale.getDefault()).format(Date(ts))
+        }
+    }
+
+    fun history() {
+        val h = m.history ?: return
+        val box = Ui.column(m)
+        box.addView(Ui.title(m, "History"))
+        val search = EditText(m).apply {
+            hint = "Search history"
+            setHintTextColor(M3.onSurfaceVariant)
+            setTextColor(M3.onSurface)
+            textSize = 16f
+            setSingleLine()
+            imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_SEARCH
+            background = rr(M3.surfaceHigh, m.dpf(28f))
+            setPadding(m.dp(20), m.dp(12), m.dp(20), m.dp(12))
+        }
+        box.addView(search, LinearLayout.LayoutParams(MATCH, WRAP).apply {
+            marginStart = m.dp(24); marginEnd = m.dp(24); bottomMargin = m.dp(8)
+        })
+        box.addView(Ui.row(m, R.drawable.ic_delete, "Clear browsing history") { clearHistory(h) })
+        val list = Ui.column(m)
+        box.addView(list)
+
+        var before = Long.MAX_VALUE
+        var lastDay = ""
+        var more: View? = null
+        val pageSize = 60
+        val timeFmt = android.text.format.DateFormat.getTimeFormat(m)
+
+        fun load() {
+            more?.let { list.removeView(it) }
+            more = null
+            val items = h.list(search.text.toString(), pageSize, before)
+            if (items.isEmpty() && before == Long.MAX_VALUE) {
+                list.addView(Ui.body(m, if (search.text.isEmpty()) "No history yet" else "No matches").apply {
+                    setPadding(m.dp(24), m.dp(16), m.dp(24), m.dp(16))
+                })
+                return
+            }
+            for (e in items) {
+                val day = dayLabel(e.ts)
+                if (day != lastDay) {
+                    list.addView(Ui.section(m, day))
+                    lastDay = day
+                }
+                val host = try { Uri.parse(e.url).host?.removePrefix("www.") } catch (x: Exception) { null } ?: e.url
+                val del = ImageView(m).apply {
+                    setImageResource(R.drawable.ic_close)
+                    setColorFilter(M3.onSurfaceVariant)
+                    setPadding(m.dp(8), m.dp(8), m.dp(8), m.dp(8))
+                }
+                val row = Ui.row(
+                    m, R.drawable.ic_history, e.title.ifEmpty { host },
+                    host + " \u00B7 " + timeFmt.format(Date(e.ts)), del
+                ) { sheet.dismiss(); m.load(e.url) }
+                del.setOnClickListener { h.delete(e.url); list.removeView(row) }
+                list.addView(row)
+            }
+            if (items.size == pageSize) {
+                before = items.last().ts
+                val r = Ui.row(m, 0, "Show more") { load() }
+                more = r
+                list.addView(r)
+            }
+        }
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                list.removeAllViews()
+                before = Long.MAX_VALUE
+                lastDay = ""
+                more = null
+                load()
+            }
+        })
+        load()
+        sheet.show(box)
+    }
+
+    private fun clearHistory(h: History) {
+        val box = Ui.column(m)
+        box.addView(Ui.title(m, "Clear history"))
+        val now = System.currentTimeMillis()
+        fun opt(label: String, since: Long) {
+            box.addView(Ui.row(m, R.drawable.ic_delete, label) {
+                h.clear(since)
+                sheet.dismiss()
+                m.snack("History cleared")
+            })
+        }
+        opt("Last hour", now - 3_600_000L)
+        opt("Today", startOfToday())
+        opt("Last 7 days", now - 7 * 86_400_000L)
+        opt("All time", 0L)
+        sheet.show(box)
     }
 
     // ---------- downloads ----------

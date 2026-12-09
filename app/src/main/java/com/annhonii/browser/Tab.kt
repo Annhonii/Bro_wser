@@ -35,6 +35,10 @@ class Tab(var url: String?) {
     /** Group this tab belongs to (null = ungrouped). Tabs of one group are kept next to each other. */
     var group: TabGroup? = null
 
+    /** Name of the language this page was translated to (null = original). Reset on every navigation. */
+    var translatedTo: String? = null
+    var bridge: TranslateBridge? = null
+
     /** Video-looking URLs seen in this tab's network traffic (filled from a background thread). */
     val sniffed = java.util.concurrent.CopyOnWriteArrayList<String>()
 }

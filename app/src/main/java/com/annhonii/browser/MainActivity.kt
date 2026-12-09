@@ -25,6 +25,7 @@ import android.os.Looper
 import android.os.Process
 import android.os.StrictMode
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -102,6 +103,12 @@ open class MainActivity : Activity(), TabGrid.Host {
     internal val profile by lazy { if (incognito) Profiles.P("incognito", "Incognito") else Profiles.active(this) }
     internal val permPrefs by lazy { getSharedPreferences("perm_${profile.id}", MODE_PRIVATE) }
     private val tabPrefs by lazy { getSharedPreferences("tabs_${profile.id}", MODE_PRIVATE) }
+    internal val history: History? by lazy { if (incognito) null else History(this, profile.id) }
+    private val offered = HashSet<String>()
+    private lateinit var offerBar: LinearLayout
+    private lateinit var offerText: TextView
+    private lateinit var offerGo: TextView
+    private val offerHide = Runnable { hideOffer() }
     internal val prefs by lazy { getSharedPreferences(if (incognito) "bro_incognito" else "bro", MODE_PRIVATE) }
     private val blobBridge by lazy { BlobBridge(this) { msg -> runOnUiThread { snack(msg) } } }
 
@@ -317,12 +324,112 @@ open class MainActivity : Activity(), TabGrid.Host {
         root.addView(snackView, FP(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             bottomMargin = dp(88); marginStart = dp(16); marginEnd = dp(16)
         })
+        offerText = TextView(this).apply {
+            textSize = 14f
+            setTextColor(M3.onSecondaryContainer)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        offerGo = TextView(this).apply {
+            text = "Translate"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(M3.primary)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            pressable(0.92f)
+        }
+        val offerX = icon(R.drawable.ic_close, M3.onSecondaryContainer).apply {
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            setOnClickListener { hideOffer() }
+        }
+        offerBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rr(M3.secondaryContainer, dpf(22f))
+            setPadding(dp(16), dp(4), dp(6), dp(4))
+            elevation = dpf(6f)
+            visibility = View.GONE
+            addView(icon(R.drawable.ic_translate, M3.onSecondaryContainer),
+                LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(12) })
+            addView(offerText, LinearLayout.LayoutParams(0, WRAP, 1f))
+            addView(offerGo)
+            addView(offerX, LinearLayout.LayoutParams(dp(32), dp(32)))
+        }
+        root.addView(offerBar, FP(MATCH, WRAP, Gravity.BOTTOM).apply {
+            bottomMargin = dp(150); marginStart = dp(16); marginEnd = dp(16)
+        })
         fullscreen = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             visibility = View.GONE
         }
         root.addView(fullscreen, FP(MATCH, MATCH))
         setContentView(root)
+    }
+
+    // ---------- translation ----------
+
+    private fun showOffer(code: String) {
+        val name = Translator.name(code)
+        offerText.text = "Translate this page to $name?"
+        offerGo.setOnClickListener { hideOffer(); translatePage(code, name) }
+        offerBar.removeCallbacks(offerHide)
+        offerBar.animate().cancel()
+        offerBar.visibility = View.VISIBLE
+        offerBar.alpha = 0f
+        offerBar.translationY = dp(20).toFloat()
+        offerBar.animate().alpha(1f).translationY(0f).setDuration(320).setInterpolator(Motion.emphasizedDecel).start()
+        offerBar.postDelayed(offerHide, 9000)
+    }
+
+    private fun hideOffer() {
+        offerBar.removeCallbacks(offerHide)
+        if (offerBar.visibility != View.VISIBLE) return
+        offerBar.animate().cancel()
+        offerBar.animate().alpha(0f).translationY(dp(12).toFloat()).setDuration(180)
+            .withEndAction { offerBar.visibility = View.GONE }.start()
+    }
+
+    /** Suggests translating when the page declares a language other than the target. */
+    private fun maybeOffer(view: WebView, tab: Tab, url: String) {
+        if (!url.startsWith("http") || tab.translatedTo != null || !prefs.getBoolean("tl_offer", true)) return
+        val host = Uri.parse(url).host ?: return
+        if (host in offered) return
+        val target = prefs.getString("tl_target", null) ?: Translator.defaultCode()
+        view.evaluateJavascript("(function(){return document.documentElement.lang||''})()") { r ->
+            val base = (r ?: "").trim('"').lowercase().replace('_', '-').substringBefore('-')
+            if (base.length in 2..3 && base != target.lowercase().substringBefore('-') &&
+                isCur(tab) && tab.web === view && tab.translatedTo == null && offered.add(host)
+            ) showOffer(target)
+        }
+    }
+
+    internal fun translatePage(code: String, name: String) {
+        val t = curTab() ?: return
+        val w = t.web
+        val br = t.bridge
+        if (w == null || br == null || !(w.url ?: "").startsWith("http")) {
+            snack("Open a web page first")
+            return
+        }
+        prefs.edit().putString("tl_target", code).apply()
+        br.failed = false
+        br.enabled = true
+        t.translatedTo = name
+        w.evaluateJavascript(Translator.script(code), null)
+        snack("Translating to $name\u2026")
+    }
+
+    internal fun showOriginal() {
+        val t = curTab() ?: return
+        t.bridge?.enabled = false
+        t.translatedTo = null
+        t.web?.evaluateJavascript("window.__broRestore&&window.__broRestore()", null)
+        snack("Showing original")
+    }
+
+    private fun recordVisit(view: WebView, url: String) {
+        if (incognito || !url.startsWith("http")) return
+        history?.add(url, view.title)
     }
 
     internal fun snack(msg: String) {
@@ -906,6 +1013,9 @@ open class MainActivity : Activity(), TabGrid.Host {
         w.setBackgroundColor(M3.surface)
         applySettings(w)
         w.addJavascriptInterface(blobBridge, "BroBlob")
+        val tr = TranslateBridge(w) { runOnUiThread { if (tab.translatedTo != null) snack("Couldn't translate (check connection)") } }
+        tab.bridge = tr
+        w.addJavascriptInterface(tr, "BroTr")
 
         w.webViewClient = object : WebViewClient() {
             @Deprecated("Deprecated in Java")
@@ -929,6 +1039,9 @@ open class MainActivity : Activity(), TabGrid.Host {
                 tab.url = url
                 tab.title = ""
                 tab.sniffed.clear()
+                tab.translatedTo = null
+                tab.bridge?.enabled = false
+                if (isCur(tab)) hideOffer()
                 if (isCur(tab)) {
                     if (!urlBar.hasFocus()) urlBar.setText(displayUrl(url))
                     progress.begin()
@@ -941,6 +1054,8 @@ open class MainActivity : Activity(), TabGrid.Host {
                 tab.url = url
                 val ttl = view.title
                 if (!ttl.isNullOrEmpty() && !ttl.startsWith("about:")) tab.title = ttl
+                recordVisit(view, url)
+                if (isCur(tab)) maybeOffer(view, tab, url)
                 if (isCur(tab)) {
                     if (!urlBar.hasFocus()) urlBar.setText(displayUrl(url))
                     progress.finish()
@@ -969,7 +1084,11 @@ open class MainActivity : Activity(), TabGrid.Host {
             }
 
             override fun onReceivedTitle(view: WebView, title: String?) {
-                if (!title.isNullOrEmpty() && !title.startsWith("about:")) tab.title = title
+                if (!title.isNullOrEmpty() && !title.startsWith("about:")) {
+                    tab.title = title
+                    val u = view.url
+                    if (!incognito && u != null && u.startsWith("http")) history?.add(u, title)
+                }
             }
 
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
