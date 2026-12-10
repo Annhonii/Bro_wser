@@ -856,9 +856,12 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         }
         headerRow.animate().alpha(0f).setStartDelay(0).setDuration(160).start()
         fab.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setStartDelay(0).setDuration(180).start()
-        bg.animate().alpha(0f).setStartDelay(120).setDuration(240).setInterpolator(Motion.standard).start()
         flyHero(from, to, a.dpf(10f), 0f, 340, Motion.emphasizedDecel) {
-            hero.animate().alpha(0f).setStartDelay(0).setDuration(140).withEndAction { finishClose() }.start()
+            // The backdrop stayed opaque during the flight so the page underneath is never glimpsed
+            // half-loaded; now hero and backdrop dissolve together into the real page.
+            bg.animate().alpha(0f).setStartDelay(40).setDuration(200).setInterpolator(Motion.standard).start()
+            hero.animate().alpha(0f).setStartDelay(40).setDuration(200).setInterpolator(Motion.standard)
+                .withEndAction { finishClose() }.start()
         }
     }
 
