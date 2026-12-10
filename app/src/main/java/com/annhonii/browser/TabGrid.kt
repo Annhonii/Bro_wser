@@ -458,7 +458,6 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
                                 dismissCard(card, if (dx > 0) 1f else -1f)
                             } else springBack(v)
                         } else {
-                            springBack(v)
                             if (abs(dx) < slop && abs(e.rawY - downY) < slop) {
                                 val g = group
                                 if (g != null) enterGroup(g) else closeInto(card, card.tab)
@@ -537,7 +536,10 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
 
     private fun alphaOf(c: Card) = (1f - (overTop(c) - pitch * 2.5f) / (pitch * 2f)).coerceIn(0f, 1f)
 
+    private var closing = false
+
     private fun layoutStack() {
+        if (closing) return
         for (c in cards) {
             c.translationY = yOf(c)
             if (!c.held) {
@@ -771,6 +773,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         if (isOpen || busy) return
         isOpen = true
         busy = true
+        closing = false
         openGroup = null
         visibility = VISIBLE
         bg.animate().cancel()
@@ -834,6 +837,9 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
     private fun closeInto(card: Card, tab: Tab) {
         if (busy || card !in cards) return
         busy = true
+        closing = true
+        spAnim?.cancel()
+        cards.forEach { it.animate().cancel() }
         host.gridSelect(host.tabList.indexOf(tab))
         val to = pageBox()
         val from = thumbBoxOf(card)
@@ -857,6 +863,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
     }
 
     private fun finishClose() {
+        closing = false
         hero.visibility = GONE
         visibility = GONE
         canvas.removeAllViews()
@@ -884,6 +891,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
     /** No animation (e.g. rotation). */
     fun hideNow() {
         if (!isOpen) return
+        closing = false
         hero.animate().cancel()
         hero.visibility = GONE
         visibility = GONE
