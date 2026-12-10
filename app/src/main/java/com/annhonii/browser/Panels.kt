@@ -35,10 +35,10 @@ private class Bar(c: Context) : View(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     override fun onDraw(cv: Canvas) {
         val h = height.toFloat()
-        p.color = M3.surfaceHighest
+        p.color = Ds.fill2
         cv.drawRoundRect(0f, 0f, width.toFloat(), h, h / 2, h / 2, p)
         if (frac > 0f) {
-            p.color = M3.primary
+            p.color = Ds.tint
             cv.drawRoundRect(0f, 0f, width * frac, h, h / 2, h / 2, p)
         }
     }
@@ -49,12 +49,7 @@ class Panels(private val m: MainActivity) {
 
     private val sheet: Sheet get() = m.sheet
 
-    private fun divider(): View = View(m).apply {
-        setBackgroundColor(M3.outlineVariant)
-        layoutParams = LinearLayout.LayoutParams(MATCH, m.dp(1)).apply {
-            topMargin = m.dp(4); bottomMargin = m.dp(4); marginStart = m.dp(24); marginEnd = m.dp(24)
-        }
-    }
+    private fun divider(): View = Ui.gap(m, 12)
 
     fun confirm(title: String, msg: String, yes: String, onYes: () -> Unit) {
         val box = Ui.column(m)
@@ -169,7 +164,7 @@ class Panels(private val m: MainActivity) {
             TextView(m).apply {
                 text = m.profile.name
                 textSize = 14f
-                setTextColor(M3.primary)
+                setTextColor(Ds.tint)
             }) { sheet.dismiss(); profiles() })
 
         if (host != null) {
@@ -208,7 +203,7 @@ class Panels(private val m: MainActivity) {
         val box = Ui.column(m)
         box.addView(Ui.title(m, "Profiles"))
         for (p in list) {
-            val check = if (p.id == cur) m.icon(R.drawable.ic_check, M3.primary) else null
+            val check = if (p.id == cur) m.icon(R.drawable.ic_check, Ds.tint) else null
             box.addView(Ui.row(m, R.drawable.ic_person, p.name, null, check) {
                 sheet.dismiss()
                 if (p.id != cur) confirmSwitch(p.id)
@@ -232,8 +227,8 @@ class Panels(private val m: MainActivity) {
             setText("Profile ${count + 1}")
             setSingleLine()
             textSize = 16f
-            setTextColor(M3.onSurface)
-            background = rr(M3.surfaceHigh, m.dpf(16f))
+            setTextColor(Ds.label)
+            background = rr(Ds.cell, m.dpf(Ds.R_FIELD))
             setPadding(m.dp(16), m.dp(14), m.dp(16), m.dp(14))
             selectAll()
         }
@@ -297,7 +292,7 @@ class Panels(private val m: MainActivity) {
 
     private fun tick(): View = ImageView(m).apply {
         setImageResource(R.drawable.ic_check)
-        setColorFilter(M3.primary)
+        setColorFilter(Ds.tint)
     }
 
     fun translate() {
@@ -350,12 +345,12 @@ class Panels(private val m: MainActivity) {
         box.addView(Ui.title(m, "History"))
         val search = EditText(m).apply {
             hint = "Search history"
-            setHintTextColor(M3.onSurfaceVariant)
-            setTextColor(M3.onSurface)
+            setHintTextColor(Ds.label2)
+            setTextColor(Ds.label)
             textSize = 16f
             setSingleLine()
             imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_SEARCH
-            background = rr(M3.surfaceHigh, m.dpf(28f))
+            background = rr(Ds.cell, m.dpf(Ds.R_FIELD))
             setPadding(m.dp(20), m.dp(12), m.dp(20), m.dp(12))
         }
         box.addView(search, LinearLayout.LayoutParams(MATCH, WRAP).apply {
@@ -390,7 +385,7 @@ class Panels(private val m: MainActivity) {
                 val host = try { Uri.parse(e.url).host?.removePrefix("www.") } catch (x: Exception) { null } ?: e.url
                 val del = ImageView(m).apply {
                     setImageResource(R.drawable.ic_close)
-                    setColorFilter(M3.onSurfaceVariant)
+                    setColorFilter(Ds.label2)
                     setPadding(m.dp(8), m.dp(8), m.dp(8), m.dp(8))
                 }
                 val row = Ui.row(
@@ -577,7 +572,7 @@ class Panels(private val m: MainActivity) {
         }
         val thumb = ImageView(m).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(M3.surfaceHighest)
+            setBackgroundColor(Ds.fill2)
             clipRound(m.dpf(12f))
         }
         row.addView(thumb, LinearLayout.LayoutParams(m.dp(96), m.dp(64)))
@@ -586,14 +581,14 @@ class Panels(private val m: MainActivity) {
         col.addView(TextView(m).apply {
             text = videoName(v)
             textSize = 14f
-            setTextColor(M3.onSurface)
+            setTextColor(Ds.label)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         })
         val info = TextView(m).apply {
             text = videoInfo(v)
             textSize = 12f
-            setTextColor(if (v.playing) M3.primary else M3.onSurfaceVariant)
+            setTextColor(if (v.playing) Ds.tint else Ds.label2)
         }
         col.addView(info)
         row.addView(col, LinearLayout.LayoutParams(0, WRAP, 1f))

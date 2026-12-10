@@ -79,6 +79,8 @@ open class MainActivity : Activity(), TabGrid.Host {
     private lateinit var peekIv: ImageView
     private lateinit var peekLabel: TextView
     private lateinit var urlPill: FrameLayout
+    private lateinit var cancelBtn: TextView
+    private lateinit var menuBtn: View
     private lateinit var urlBar: EditText
     private lateinit var actionBtn: ImageView
     private lateinit var progress: ProgressLine
@@ -141,7 +143,7 @@ open class MainActivity : Activity(), TabGrid.Host {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        M3.init(this, incognito)
+        Ds.init(this, incognito)
         if (incognito) startIncognitoSession()
         StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().build())
         buildUi()
@@ -153,10 +155,10 @@ open class MainActivity : Activity(), TabGrid.Host {
 
     @Suppress("DEPRECATION")
     private fun applySystemBars() {
-        window.statusBarColor = M3.surface
-        window.navigationBarColor = M3.surface
+        window.statusBarColor = Ds.bg
+        window.navigationBarColor = Ds.bg
         var f = View.SYSTEM_UI_FLAG_VISIBLE
-        if (!M3.dark) {
+        if (!Ds.dark) {
             if (Build.VERSION.SDK_INT >= 23) f = f or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
             if (Build.VERSION.SDK_INT >= 26) f = f or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         }
@@ -164,80 +166,96 @@ open class MainActivity : Activity(), TabGrid.Host {
     }
 
     private fun setPillStroke(focused: Boolean) {
-        urlPill.background = rr(M3.surfaceHigh, dpf(26f), M3.primary, if (focused) dp(2) else 0)
+        urlPill.background = rr(Ds.fill, dpf(Ds.R_FIELD))
+        cancelBtn.visibility = if (focused) View.VISIBLE else View.GONE
+        menuBtn.visibility = if (focused) View.GONE else View.VISIBLE
+        urlBar.gravity = if (focused) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.CENTER
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun buildUi() {
-        window.setBackgroundDrawable(ColorDrawable(M3.surface))
+        window.setBackgroundDrawable(ColorDrawable(Ds.bg))
         applySystemBars()
 
-        root = FrameLayout(this).apply { setBackgroundColor(M3.surface) }
+        root = FrameLayout(this).apply { setBackgroundColor(Ds.bg) }
         mainUi = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
         }
 
-        // ---- top: address pill + menu
+        // ---- top: Safari-style address field + menu
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setPadding(dp(12), dp(8), dp(8), dp(8))
         }
         urlPill = FrameLayout(this)
-        setPillStroke(false)
-        urlPill.clipRound(dpf(26f))
+        urlPill.clipRound(dpf(Ds.R_FIELD))
         val pillRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val siteBtn = FrameLayout(this).apply {
-            background = rr(M3.secondaryContainer, dpf(18f))
             setOnClickListener { panels.siteSettings() }
             pressable(0.9f)
         }
-        siteBtn.addView(icon(R.drawable.ic_tune, M3.onSecondaryContainer), FP(dp(20), dp(20), Gravity.CENTER))
-        pillRow.addView(siteBtn, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginStart = dp(8) })
-        if (incognito) {
-            pillRow.addView(icon(R.drawable.ic_incognito, M3.primary),
-                LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginStart = dp(8) })
-        }
+        siteBtn.addView(icon(if (incognito) R.drawable.ic_incognito else R.drawable.ic_tune,
+            if (incognito) Ds.tint else Ds.label2), FP(dp(18), dp(18), Gravity.CENTER))
+        pillRow.addView(siteBtn, LinearLayout.LayoutParams(dp(38), dp(40)))
 
         urlBar = EditText(this).apply {
             background = null
             hint = "Search or type URL"
-            setHintTextColor(M3.onSurfaceVariant)
-            setTextColor(M3.onSurface)
-            textSize = 15f
+            setHintTextColor(Ds.label2)
+            setTextColor(Ds.label)
+            textSize = 16f
+            gravity = Gravity.CENTER
             setSingleLine()
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-            setPadding(dp(12), 0, dp(4), 0)
+            setPadding(dp(2), 0, dp(2), 0)
             setSelectAllOnFocus(true)
         }
         pillRow.addView(urlBar, LinearLayout.LayoutParams(0, MATCH, 1f))
 
         actionBtn = ImageView(this).apply {
-            setColorFilter(M3.onSurfaceVariant)
+            setColorFilter(Ds.label2)
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(11), dp(11), dp(11), dp(11))
             setOnClickListener { onActionBtn() }
             pressable(0.85f)
         }
-        pillRow.addView(actionBtn, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(4) })
-        urlPill.addView(pillRow, FP(MATCH, dp(52)))
-        progress = ProgressLine(this)
-        urlPill.addView(progress, FP(MATCH, dp(3), Gravity.BOTTOM))
-        top.addView(urlPill, LinearLayout.LayoutParams(0, dp(52), 1f))
+        pillRow.addView(actionBtn, LinearLayout.LayoutParams(dp(38), dp(40)))
+        urlPill.addView(pillRow, FP(MATCH, dp(40)))
+        top.addView(urlPill, LinearLayout.LayoutParams(0, dp(40), 1f))
 
-        val menuBtn = FrameLayout(this).apply {
-            background = rr(M3.surfaceHigh, dpf(26f))
+        menuBtn = FrameLayout(this).apply {
             setOnClickListener { panels.menu() }
-            pressable(0.9f)
+            pressable(0.88f)
         }
-        menuBtn.addView(icon(R.drawable.ic_more, M3.onSurfaceVariant), FP(dp(24), dp(24), Gravity.CENTER))
-        top.addView(menuBtn, LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginStart = dp(8) })
-        mainUi.addView(top, LinearLayout.LayoutParams(MATCH, WRAP))
+        (menuBtn as FrameLayout).addView(icon(R.drawable.ic_more, Ds.tint), FP(dp(26), dp(26), Gravity.CENTER))
+        top.addView(menuBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
+        cancelBtn = TextView(this).apply {
+            text = "Cancel"
+            textSize = 17f
+            setTextColor(Ds.tint)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), 0, dp(6), 0)
+            visibility = View.GONE
+            setOnClickListener {
+                urlBar.clearFocus(); hideKeyboard(); curTab()?.web?.requestFocus()
+            }
+            pressable(0.95f)
+        }
+        top.addView(cancelBtn, LinearLayout.LayoutParams(WRAP, dp(44)))
+        setPillStroke(false)
+
+        progress = ProgressLine(this)
+        val topWrap = FrameLayout(this).apply { setBackgroundColor(Ds.bg) }
+        topWrap.addView(top, FP(MATCH, WRAP))
+        topWrap.addView(View(this).apply { setBackgroundColor(Ds.sep) }, FP(MATCH, 1, Gravity.BOTTOM))
+        topWrap.addView(progress, FP(MATCH, dp(2), Gravity.BOTTOM))
+        mainUi.addView(topWrap, LinearLayout.LayoutParams(MATCH, WRAP))
 
         urlBar.setOnEditorActionListener { _, id, ev ->
             if (id == EditorInfo.IME_ACTION_GO || ev?.keyCode == KeyEvent.KEYCODE_ENTER) {
@@ -258,52 +276,49 @@ open class MainActivity : Activity(), TabGrid.Host {
         // ---- page area (live page + the neighbour tab shown while swiping)
         pageArea = FrameLayout(this).apply { clipChildren = false }
         webHost = FrameLayout(this).apply {
-            setBackgroundColor(M3.surface)
-            clipRound(dpf(20f))
+            setBackgroundColor(Ds.bg)
         }
         pageArea.addView(webHost, FP(MATCH, MATCH))
         peekHost = FrameLayout(this).apply {
-            setBackgroundColor(M3.surface)
-            clipRound(dpf(20f))
+            setBackgroundColor(Ds.bg)
             visibility = View.INVISIBLE
         }
         peekIv = ImageView(this).apply { scaleType = ImageView.ScaleType.MATRIX }
         peekLabel = TextView(this).apply {
             gravity = Gravity.CENTER
             textSize = 15f
-            setTextColor(M3.onSurfaceVariant)
+            setTextColor(Ds.label2)
         }
         peekHost.addView(peekIv, FP(MATCH, MATCH))
         peekHost.addView(peekLabel, FP(MATCH, MATCH))
         pageArea.addView(peekHost, FP(MATCH, MATCH))
-        mainUi.addView(pageArea, LinearLayout.LayoutParams(MATCH, 0, 1f).apply {
-            marginStart = dp(6); marginEnd = dp(6)
-        })
+        mainUi.addView(pageArea, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
-        // ---- bottom: one wide tab pill with the tab count
-        val bottom = FrameLayout(this).apply { clipChildren = false }
-        tabsPill = FrameLayout(this).apply { background = rr(M3.primaryContainer, dpf(24f)) }
+        // ---- bottom: toolbar with one wide tab button showing the count
+        val bottom = FrameLayout(this).apply { clipChildren = false; setBackgroundColor(Ds.bg) }
+        bottom.addView(View(this).apply { setBackgroundColor(Ds.sep) }, FP(MATCH, 1, Gravity.TOP))
+        tabsPill = FrameLayout(this).apply { background = rr(Ds.fill, dpf(Ds.R_FIELD)) }
         countTv = TextView(this).apply {
             text = "1"
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
+            textSize = 12f
+            typeface = Ds.semibold
             gravity = Gravity.CENTER
-            setTextColor(M3.onPrimaryContainer)
-            background = rr(0, dpf(7f), M3.onPrimaryContainer, dp(2))
+            setTextColor(Ds.label)
+            background = rr(0, dpf(5f), Ds.label, dp(2))
         }
-        tabsPill.addView(countTv, FP(dp(28), dp(24), Gravity.CENTER))
+        tabsPill.addView(countTv, FP(dp(24), dp(20), Gravity.CENTER))
         tabsPill.addView(
-            icon(R.drawable.ic_chevron, M3.onPrimaryContainer, 20).apply { alpha = 0.45f; rotation = 180f },
-            FP(dp(20), dp(20), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(16) }
+            icon(R.drawable.ic_chevron, Ds.label, 18).apply { alpha = 0.3f; rotation = 180f },
+            FP(dp(18), dp(18), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(14) }
         )
         tabsPill.addView(
-            icon(R.drawable.ic_chevron, M3.onPrimaryContainer, 20).apply { alpha = 0.45f },
-            FP(dp(20), dp(20), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(16) }
+            icon(R.drawable.ic_chevron, Ds.label, 18).apply { alpha = 0.3f },
+            FP(dp(18), dp(18), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(14) }
         )
-        bottom.addView(tabsPill, FP(MATCH, dp(48), Gravity.CENTER).apply {
-            marginStart = dp(56); marginEnd = dp(56)
+        bottom.addView(tabsPill, FP(MATCH, dp(38), Gravity.CENTER).apply {
+            marginStart = dp(72); marginEnd = dp(72)
         })
-        mainUi.addView(bottom, LinearLayout.LayoutParams(MATCH, dp(68)))
+        mainUi.addView(bottom, LinearLayout.LayoutParams(MATCH, dp(54)))
         setupPill()
         root.addView(mainUi, FP(MATCH, MATCH))
 
@@ -314,49 +329,49 @@ open class MainActivity : Activity(), TabGrid.Host {
         root.addView(sheetLayer, FP(MATCH, MATCH))
         sheet = Sheet(this, sheetLayer)
         snackView = TextView(this).apply {
-            textSize = 14f
-            setTextColor(M3.inverseOnSurface)
-            background = rr(M3.inverseSurface, dpf(14f))
-            setPadding(dp(18), dp(14), dp(18), dp(14))
-            elevation = dpf(6f)
+            textSize = 15f
+            setTextColor(Ds.toastText)
+            background = rr(Ds.toastBg, dpf(Ds.R_CARD))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            elevation = dpf(4f)
             visibility = View.GONE
         }
         root.addView(snackView, FP(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = dp(88); marginStart = dp(16); marginEnd = dp(16)
+            bottomMargin = dp(70); marginStart = dp(16); marginEnd = dp(16)
         })
         offerText = TextView(this).apply {
             textSize = 14f
-            setTextColor(M3.onSecondaryContainer)
+            setTextColor(Ds.label)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
         offerGo = TextView(this).apply {
             text = "Translate"
             textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(M3.primary)
+            typeface = Ds.semibold
+            setTextColor(Ds.tint)
             setPadding(dp(12), dp(10), dp(12), dp(10))
             pressable(0.92f)
         }
-        val offerX = icon(R.drawable.ic_close, M3.onSecondaryContainer).apply {
+        val offerX = icon(R.drawable.ic_close, Ds.label).apply {
             setPadding(dp(6), dp(6), dp(6), dp(6))
             setOnClickListener { hideOffer() }
         }
         offerBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rr(M3.secondaryContainer, dpf(22f))
-            setPadding(dp(16), dp(4), dp(6), dp(4))
-            elevation = dpf(6f)
+            background = rr(Ds.cell, dpf(Ds.R_CARD), Ds.sep, 1)
+            setPadding(dp(14), dp(4), dp(6), dp(4))
+            elevation = dpf(4f)
             visibility = View.GONE
-            addView(icon(R.drawable.ic_translate, M3.onSecondaryContainer),
+            addView(icon(R.drawable.ic_translate, Ds.label),
                 LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(12) })
             addView(offerText, LinearLayout.LayoutParams(0, WRAP, 1f))
             addView(offerGo)
             addView(offerX, LinearLayout.LayoutParams(dp(32), dp(32)))
         }
         root.addView(offerBar, FP(MATCH, WRAP, Gravity.BOTTOM).apply {
-            bottomMargin = dp(150); marginStart = dp(16); marginEnd = dp(16)
+            bottomMargin = dp(120); marginStart = dp(16); marginEnd = dp(16)
         })
         fullscreen = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -487,8 +502,8 @@ open class MainActivity : Activity(), TabGrid.Host {
     /** The tab pill gets an outline in the colour of the current tab's group. */
     private fun refreshPill() {
         val g = curTab()?.group
-        tabsPill.background = if (g != null) rr(M3.primaryContainer, dpf(24f), g.color, dp(2))
-        else rr(M3.primaryContainer, dpf(24f))
+        tabsPill.background = if (g != null) rr(Ds.fill, dpf(Ds.R_FIELD), g.color, dp(2))
+        else rr(Ds.fill, dpf(Ds.R_FIELD))
     }
 
     private fun updateTabCount(anim: Boolean = false) {
@@ -746,7 +761,7 @@ open class MainActivity : Activity(), TabGrid.Host {
             val s = tw.toFloat() / w.width
             val bmp = Bitmap.createBitmap(tw, (w.height * s).toInt().coerceAtLeast(1), Bitmap.Config.RGB_565)
             val c = Canvas(bmp)
-            c.drawColor(M3.surface)
+            c.drawColor(Ds.bg)
             c.scale(s, s)
             w.draw(c)
             t.thumb = bmp
@@ -1010,7 +1025,7 @@ open class MainActivity : Activity(), TabGrid.Host {
     @SuppressLint("JavascriptInterface", "SetJavaScriptEnabled")
     private fun createWebView(tab: Tab): WebView {
         val w = WebView(this)
-        w.setBackgroundColor(M3.surface)
+        w.setBackgroundColor(Ds.bg)
         applySettings(w)
         w.addJavascriptInterface(blobBridge, "BroBlob")
         val tr = TranslateBridge(w) { runOnUiThread { if (tab.translatedTo != null) snack("Couldn't translate (check connection)") } }

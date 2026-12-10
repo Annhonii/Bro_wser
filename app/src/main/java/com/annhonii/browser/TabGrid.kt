@@ -89,9 +89,9 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
     private val bg = View(a)
     private val title = TextView(a)
     private val headerRow = LinearLayout(a)
-    private val backBtn = a.icon(R.drawable.ic_back, M3.onSurface, 48, 12)
+    private val backBtn = a.icon(R.drawable.ic_back, Ds.label, 48, 12)
     private val dot = View(a)
-    private val menuBtn = a.icon(R.drawable.ic_more, M3.onSurface, 48, 12)
+    private val menuBtn = a.icon(R.drawable.ic_more, Ds.label, 48, 12)
     private val scroll = ScrollView(a)
     private val canvas = FrameLayout(a)
     private val fab = LinearLayout(a)
@@ -115,13 +115,13 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
     init {
         visibility = GONE
         isClickable = true
-        bg.setBackgroundColor(M3.surface)
+        bg.setBackgroundColor(Ds.bg)
         addView(bg, FLP(MATCH, MATCH))
 
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         title.apply {
             textSize = 22f
-            setTextColor(M3.onSurface)
+            setTextColor(Ds.label)
             gravity = Gravity.CENTER_VERTICAL
             setSingleLine()
             ellipsize = TextUtils.TruncateAt.END
@@ -149,14 +149,14 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(a.dp(20), 0, a.dp(24), 0)
-            background = rr(M3.primaryContainer, a.dpf(28f))
-            elevation = a.dpf(6f)
-            addView(a.icon(R.drawable.ic_add, M3.onPrimaryContainer), LinearLayout.LayoutParams(a.dp(24), a.dp(24)))
+            background = rr(Ds.fill, a.dpf(Ds.R_CARD))
+            elevation = a.dpf(3f)
+            addView(a.icon(R.drawable.ic_add, Ds.tint), LinearLayout.LayoutParams(a.dp(24), a.dp(24)))
             addView(TextView(a).apply {
                 text = "New tab"
                 textSize = 16f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(M3.onPrimaryContainer)
+                setTextColor(Ds.tint)
                 setPadding(a.dp(10), 0, 0, 0)
             })
             setOnClickListener { newTab() }
@@ -218,14 +218,14 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         private var bmp: android.graphics.Bitmap? = null
 
         init {
-            setBackgroundColor(M3.surface)
+            setBackgroundColor(Ds.bg)
             iv.scaleType = ImageView.ScaleType.MATRIX
             addView(iv, FLP(MATCH, MATCH))
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, corner) }
             }
             clipToOutline = true
-            elevation = a.dpf(6f)
+            elevation = a.dpf(3f)
         }
 
         fun setBitmap(b: android.graphics.Bitmap?) {
@@ -287,18 +287,18 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
                 val t = g + (i / 2) * (ch + g)
                 rect.set(l, t, l + cw, t + ch)
                 path.reset()
-                path.addRoundRect(rect, a.dpf(10f), a.dpf(10f), Path.Direction.CW)
+                path.addRoundRect(rect, a.dpf(6f), a.dpf(6f), Path.Direction.CW)
                 c.save()
                 c.clipPath(path)
                 val tab = tabs.getOrNull(i)
                 if (tabs.size > 4 && i == 3) {
-                    p.color = M3.secondaryContainer
+                    p.color = Ds.fill
                     c.drawRect(rect, p)
-                    tp.color = M3.onSecondaryContainer
+                    tp.color = Ds.label
                     tp.textSize = a.dpf(20f)
                     c.drawText("+" + (tabs.size - 3), rect.centerX(), rect.centerY() + tp.textSize / 3f, tp)
                 } else if (tab != null) {
-                    p.color = M3.surface
+                    p.color = Ds.bg
                     c.drawRect(rect, p)
                     val b = tab.thumb
                     if (b != null && b.width > 0) {
@@ -306,7 +306,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
                         c.drawBitmap(b, Rect(0, 0, b.width, srcH), rect, p)
                     }
                 } else {
-                    p.color = withAlpha(M3.onSurface, 16)
+                    p.color = withAlpha(Ds.label, 16)
                     c.drawRect(rect, p)
                 }
                 c.restore()
@@ -359,14 +359,14 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
             }
             titleTv.apply {
                 textSize = 13f
-                setTextColor(M3.onSurface)
+                setTextColor(Ds.label)
                 setSingleLine()
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(a.dp(8), 0, a.dp(4), 0)
             }
             head.addView(titleTv, LinearLayout.LayoutParams(0, MATCH, 1f))
-            val x = if (group != null) a.icon(R.drawable.ic_more, M3.onSurfaceVariant, 32, 6)
-            else a.icon(R.drawable.ic_close, M3.onSurfaceVariant, 32, 8)
+            val x = if (group != null) a.icon(R.drawable.ic_more, Ds.label2, 32, 6)
+            else a.icon(R.drawable.ic_close, Ds.label2, 32, 8)
             x.setOnClickListener {
                 val g = group
                 if (g != null) showGroupMenu(g) else dismissCard(this, 0f)
@@ -374,8 +374,8 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
             head.addView(x, LinearLayout.LayoutParams(a.dp(32), a.dp(32)))
             addView(head, LinearLayout.LayoutParams(MATCH, a.dp(40)))
 
-            thumbBox.setBackgroundColor(if (group != null) M3.surfaceContainer else M3.surface)
-            thumbBox.clipRound(a.dpf(18f))
+            thumbBox.setBackgroundColor(if (group != null) Ds.grouped else Ds.bg)
+            thumbBox.clipRound(a.dpf(10f))
             if (group != null) {
                 thumbBox.addView(mosaic, FLP(MATCH, MATCH))
             } else {
@@ -384,7 +384,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
                 ph.apply {
                     textSize = 13f
                     gravity = Gravity.CENTER
-                    setTextColor(M3.onSurfaceVariant)
+                    setTextColor(Ds.label2)
                 }
                 thumbBox.addView(ph, FLP(MATCH, MATCH))
             }
@@ -462,7 +462,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
                 members.firstOrNull()?.let { tab = it }
                 titleTv.text = if (g.name.isEmpty()) countText(members.size) else g.name + " · " + members.size
                 dotV.background = rr(g.color, a.dpf(6f))
-                background = rr(M3.surfaceHigh, a.dpf(24f), g.color, if (selected) a.dp(4) else a.dp(2))
+                background = rr(Ds.fill, a.dpf(Ds.R_SHEET), g.color, if (selected) a.dp(4) else a.dp(2))
                 mosaic.tabs = members
                 mosaic.invalidate()
                 return
@@ -470,9 +470,9 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
             titleTv.text = tabLabel(tab)
             val tg = tab.group
             background = when {
-                selected -> rr(M3.surfaceHigh, a.dpf(24f), M3.primary, a.dp(3))
-                openGroup != null && tg != null -> rr(M3.surfaceHigh, a.dpf(24f), tg.color, a.dp(2))
-                else -> rr(M3.surfaceHigh, a.dpf(24f))
+                selected -> rr(Ds.fill, a.dpf(Ds.R_SHEET), Ds.tint, a.dp(3))
+                openGroup != null && tg != null -> rr(Ds.fill, a.dpf(Ds.R_SHEET), tg.color, a.dp(2))
+                else -> rr(Ds.fill, a.dpf(Ds.R_SHEET))
             }
             val b = tab.thumb
             if (b != null) {
@@ -686,7 +686,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         hero.setBitmap(curT.thumb)
         hero.alpha = 1f
         hero.visibility = VISIBLE
-        hero.place(from, a.dpf(16f))
+        hero.place(from, 0f)
 
         bg.animate().alpha(1f).setStartDelay(0).setDuration(280).setInterpolator(Motion.standard).start()
         headerRow.animate().alpha(1f).setStartDelay(120).setDuration(260).start()
@@ -701,7 +701,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
                     .setInterpolator(Motion.emphasizedDecel).start()
             }
         }
-        flyHero(from, to, a.dpf(16f), a.dpf(18f), 360, Motion.emphasizedDecel) {
+        flyHero(from, to, 0f, a.dpf(10f), 360, Motion.emphasizedDecel) {
             val c = cards[cur]
             c.alpha = 1f
             hero.visibility = GONE
@@ -720,7 +720,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         hero.setBitmap(tab.thumb)
         hero.alpha = 1f
         hero.visibility = VISIBLE
-        hero.place(from, a.dpf(18f))
+        hero.place(from, a.dpf(10f))
         card.alpha = 0f
         cards.forEach { c ->
             if (c !== card) {
@@ -731,7 +731,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         headerRow.animate().alpha(0f).setStartDelay(0).setDuration(160).start()
         fab.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setStartDelay(0).setDuration(180).start()
         bg.animate().alpha(0f).setStartDelay(120).setDuration(240).setInterpolator(Motion.standard).start()
-        flyHero(from, to, a.dpf(18f), a.dpf(16f), 340, Motion.emphasizedDecel) {
+        flyHero(from, to, a.dpf(10f), 0f, 340, Motion.emphasizedDecel) {
             hero.animate().alpha(0f).setStartDelay(0).setDuration(140).withEndAction { finishClose() }.start()
         }
     }
@@ -945,11 +945,11 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         val et = EditText(a).apply {
             setText(name0)
             hint = "Group name (optional)"
-            setHintTextColor(M3.onSurfaceVariant)
+            setHintTextColor(Ds.label2)
             setSingleLine()
             textSize = 16f
-            setTextColor(M3.onSurface)
-            background = rr(M3.surfaceHigh, a.dpf(16f))
+            setTextColor(Ds.label)
+            background = rr(Ds.fill, a.dpf(16f))
             setPadding(a.dp(16), a.dp(14), a.dp(16), a.dp(14))
             setSelection(text.length)
         }
