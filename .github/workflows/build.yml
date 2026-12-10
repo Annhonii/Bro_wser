@@ -25,25 +25,41 @@ jobs:
 
       - name: Restore release keystore
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KS_KEYPASS: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            if echo "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > "$RUNNER_TEMP/release.jks" 2>/dev/null \
-               && keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASSWORD" >/dev/null 2>&1; then
-              echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-            else
-              echo "::warning::KEYSTORE_BASE64 secret is invalid (bad base64 or wrong password). Falling back to debug signing."
-            fi
+          # Secrets are often pasted with stray spaces/newlines: strip them before use.
+          trim() { printf '%s' "$1" | tr -d ' \r\n\t'; }
+          B64=$(trim "$KS_B64")
+          PASS=$(trim "$KS_PASS")
+          ALIAS=$(trim "$KS_ALIAS"); ALIAS=${ALIAS:-bro_wser}
+          KPASS=$(trim "$KS_KEYPASS"); KPASS=${KPASS:-$PASS}
+          if [ -z "$B64" ]; then
+            echo "::warning::No KEYSTORE_BASE64 secret. Falling back to debug signing (a NEW key on every build, so every update needs an uninstall)."
+            exit 0
+          fi
+          JKS="$RUNNER_TEMP/release.jks"
+          echo "secret sizes: base64=${#B64} chars, password=${#PASS} chars, alias=$ALIAS"
+          if ! printf '%s' "$B64" | base64 -d > "$JKS" 2>/dev/null; then
+            echo "::warning::KEYSTORE_BASE64 is not valid base64 (copy/paste cut or changed it). Falling back to debug signing."
+            exit 0
+          fi
+          echo "decoded keystore: $(wc -c < "$JKS") bytes, sha256 $(sha256sum "$JKS" | cut -d' ' -f1)"
+          if OUT=$(keytool -list -keystore "$JKS" -storepass "$PASS" -alias "$ALIAS" 2>&1); then
+            echo "Release keystore OK"
+            {
+              echo "KEYSTORE_FILE=$JKS"
+              echo "KEYSTORE_PASSWORD=$PASS"
+              echo "KEY_ALIAS=$ALIAS"
+              echo "KEY_PASSWORD=$KPASS"
+            } >> "$GITHUB_ENV"
           else
-            echo "No KEYSTORE_BASE64 secret, falling back to debug signing"
+            echo "::warning::keystore rejected by keytool: $(printf '%s' "$OUT" | head -n 2 | tr '\n' ' '). Falling back to debug signing."
           fi
 
       - name: Build release APK
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle :app:assembleRelease --no-daemon --stacktrace
 
       - name: Rename APK
