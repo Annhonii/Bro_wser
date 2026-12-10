@@ -24,6 +24,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.Interpolator
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -92,7 +93,6 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
     private val backBtn = a.icon(R.drawable.ic_back, Ds.label, 48, 12)
     private val dot = View(a)
     private val menuBtn = a.icon(R.drawable.ic_more, Ds.label, 48, 12)
-    private val scroll = ScrollView(a)
     private val canvas = FrameLayout(a)
     private val fab = LinearLayout(a)
     private val hero = Hero()
@@ -140,9 +140,9 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         menuBtn.setOnClickListener { openGroup?.let { showGroupMenu(it) } }
         menuBtn.pressable(0.88f)
         col.addView(headerRow, LinearLayout.LayoutParams(MATCH, a.dp(64)))
-        scroll.isVerticalScrollBarEnabled = false
-        scroll.addView(canvas, FLP(MATCH, 0))
-        col.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        canvas.clipChildren = true
+        installCanvasScroll()
+        col.addView(canvas, LinearLayout.LayoutParams(MATCH, 0, 1f))
         addView(col, FLP(MATCH, MATCH))
 
         fab.apply {
@@ -329,7 +329,13 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         private var baseX = 0f
         private var drag = false
         private var longFired = false
+        private var vdrag = false
+        private var lastY = 0f
         private var vt: VelocityTracker? = null
+        /** Position in the stack (fractional while cards glide into new places). */
+        var slot = 0f
+        /** True while a gesture or an own animation drives this card, so the stack layout leaves it alone. */
+        var held = false
 
         private val longPress = Runnable {
             if (!drag) {
@@ -350,6 +356,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         private fun setup() {
             orientation = VERTICAL
             setPadding(a.dp(6), a.dp(2), a.dp(6), a.dp(6))
+            elevation = a.dpf(4f)
             val head = LinearLayout(a).apply {
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -400,19 +407,31 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
                         drag = false
                         longFired = false
                         vt = VelocityTracker.obtain().also { it.addMovement(e) }
-                        v.animate().scaleX(0.97f).scaleY(0.97f).setStartDelay(0).setDuration(90).start()
+                        vdrag = false
+                        spAnim?.cancel()
                         v.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                     }
                     MotionEvent.ACTION_MOVE -> {
                         vt?.addMovement(e)
                         val dx = e.rawX - downX
                         val dy = e.rawY - downY
-                        if (!drag && !longFired && group == null && abs(dx) > slop && abs(dx) > abs(dy)) {
+                        if (!drag && !vdrag && !longFired && group == null && abs(dx) > slop && abs(dx) > abs(dy)) {
                             drag = true
+                            held = true
+                            v.animate().cancel()
                             v.removeCallbacks(longPress)
                             v.parent.requestDisallowInterceptTouchEvent(true)
-                        } else if (!drag && (abs(dx) > slop || abs(dy) > slop)) {
+                        } else if (!drag && !vdrag && !longFired && abs(dy) > slop && abs(dy) > abs(dx)) {
+                            vdrag = true
+                            lastY = e.rawY
                             v.removeCallbacks(longPress)
+                            v.parent.requestDisallowInterceptTouchEvent(true)
+                        } else if (!drag && !vdrag && (abs(dx) > slop || abs(dy) > slop)) {
+                            v.removeCallbacks(longPress)
+                        }
+                        if (vdrag) {
+                            dragScroll(lastY - e.rawY)
+                            lastY = e.rawY
                         }
                         if (drag) {
                             v.translationX = baseX + dx
@@ -425,10 +444,14 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
                         vt?.addMovement(e)
                         vt?.computeCurrentVelocity(1000)
                         val vx = vt?.xVelocity ?: 0f
+                        val vy = vt?.yVelocity ?: 0f
                         vt?.recycle()
                         vt = null
                         val dx = e.rawX - downX
-                        if (longFired) {
+                        if (vdrag) {
+                            vdrag = false
+                            endScroll(-vy)
+                        } else if (longFired) {
                             springBack(v)
                         } else if (drag) {
                             if (abs(dx) > v.width * 0.4f || (abs(vx) > 900f && vx * dx > 0)) {
@@ -446,7 +469,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
                         v.removeCallbacks(longPress)
                         vt?.recycle()
                         vt = null
-                        springBack(v)
+                        if (vdrag) { vdrag = false; endScroll(0f) } else springBack(v)
                     }
                 }
                 true
@@ -489,28 +512,111 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         }
     }
 
+    // ---------- stack layout (iOS-style pile: cards overlap, newest on top) ----------
+
+    private var sp = 0f
+    private var spAnim: ValueAnimator? = null
+    private var scrollToEndNext = false
+    private val pitch get() = a.dp(72)
+
+    private fun maxScroll(): Float {
+        val n = cards.size
+        if (n == 0) return 0f
+        val content = pad + (n - 1) * pitch + cardH + a.dp(110)
+        return max(0f, (content - canvas.height).toFloat())
+    }
+
+    private fun yOf(c: Card): Float {
+        val y = pad + c.slot * pitch - sp
+        return if (y < pad) pad - (pad - y) * 0.22f else y
+    }
+
+    private fun overTop(c: Card) = max(0f, pad - (pad + c.slot * pitch - sp))
+
+    private fun scaleOf(c: Card) = max(0.88f, 1f - overTop(c) / (cardH * 7f))
+
+    private fun alphaOf(c: Card) = (1f - (overTop(c) - pitch * 2.5f) / (pitch * 2f)).coerceIn(0f, 1f)
+
+    private fun layoutStack() {
+        for (c in cards) {
+            c.translationY = yOf(c)
+            if (!c.held) {
+                c.translationX = pad.toFloat()
+                c.scaleX = scaleOf(c)
+                c.scaleY = scaleOf(c)
+                c.alpha = alphaOf(c)
+            }
+        }
+    }
+
     private fun springBack(v: View) {
-        v.animate().translationX(slotXOf(v)).alpha(1f).rotation(0f).scaleX(1f).scaleY(1f)
-            .setStartDelay(0).setDuration(420).setInterpolator(Motion.spring).start()
+        val c = v as? Card
+        c?.held = true
+        v.animate().translationX(pad.toFloat()).alpha(1f).rotation(0f)
+            .setStartDelay(0).setDuration(420).setInterpolator(Motion.spring)
+            .withEndAction { c?.held = false; layoutStack() }.start()
     }
 
-    private fun slotXOf(v: View): Float {
-        val i = cards.indexOfFirst { it === v }
-        return if (i < 0) v.translationX else slotX(i).toFloat()
+    private fun dragScroll(dy: Float) {
+        if (busy) return
+        val m = maxScroll()
+        var d = dy
+        if ((sp < 0f && d < 0f) || (sp > m && d > 0f)) d *= 0.35f
+        sp += d
+        layoutStack()
     }
 
-    private fun slotX(i: Int) = pad + (i % 2) * (cardW + gap)
-    private fun slotY(i: Int) = pad + (i / 2) * (cardH + gap)
-
-    private fun canvasHeight(): Int {
-        val rows = ceil(cards.size / 2f).toInt()
-        return pad + rows * (cardH + gap) + a.dp(110)
+    private fun endScroll(v: Float) {
+        if (busy) return
+        val m = maxScroll()
+        if (sp < 0f || sp > m) { animateSp(sp.coerceIn(0f, m), 460, Motion.spring); return }
+        val target = (sp + v * 0.28f).coerceIn(0f, m)
+        if (abs(target - sp) < 2f) return
+        animateSp(target, (320 + abs(v) / 6f).toLong().coerceAtMost(760), DecelerateInterpolator(2f))
     }
 
-    private fun applyCanvasHeight() {
-        val lp = canvas.layoutParams
-        lp.height = canvasHeight()
-        canvas.layoutParams = lp
+    private fun animateSp(to: Float, dur: Long, ip: Interpolator) {
+        spAnim?.cancel()
+        val from = sp
+        val va = ValueAnimator.ofFloat(from, to)
+        va.duration = dur
+        va.interpolator = ip
+        va.addUpdateListener { sp = it.animatedValue as Float; layoutStack() }
+        spAnim = va
+        va.start()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun installCanvasScroll() {
+        var lastY = 0f
+        var vt: VelocityTracker? = null
+        canvas.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    spAnim?.cancel()
+                    lastY = e.rawY
+                    vt = VelocityTracker.obtain().also { it.addMovement(e) }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    vt?.addMovement(e)
+                    dragScroll(lastY - e.rawY)
+                    lastY = e.rawY
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    vt?.addMovement(e)
+                    vt?.computeCurrentVelocity(1000)
+                    val vy = vt?.yVelocity ?: 0f
+                    vt?.recycle()
+                    vt = null
+                    endScroll(-vy)
+                }
+            }
+            true
+        }
+    }
+
+    private fun scrollToEnd() {
+        scrollToEndNext = true
     }
 
     private fun createCard(item: Item): Card {
@@ -524,20 +630,20 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
     private fun buildCards() {
         cards.clear()
         canvas.removeAllViews()
+        spAnim?.cancel()
         val w = a.resources.displayMetrics.widthPixels
-        cardW = (w - 2 * pad - gap) / 2
+        cardW = w - 2 * pad
+        cardH = cardW                       // square card, as wide as the screen
         thumbW = cardW - a.dp(12)
-        thumbH = (thumbW * 1.3f).toInt()
-        cardH = a.dp(2) + a.dp(40) + thumbH + a.dp(6)
+        thumbH = cardH - a.dp(2) - a.dp(40) - a.dp(6)
         for (item in items()) cards.add(createCard(item))
-        applyCanvasHeight()
         reslot(false)
         updateHeader()
     }
 
     /**
      * Brings the cards in line with the model after groups / tabs changed: cards that still apply are
-     * kept and glide to their new slot, new ones pop in, obsolete ones fade out.
+     * kept and glide to their new place in the stack, new ones pop in, obsolete ones fade out.
      */
     private fun syncCards(animated: Boolean) {
         val want = items()
@@ -558,40 +664,52 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
             }
         }
         for (c in old) {
+            c.held = true
             c.animate().cancel()
-            c.animate().alpha(0f).scaleX(0.7f).scaleY(0.7f).setStartDelay(0).setDuration(200)
+            c.animate().alpha(0f).scaleX(0.8f).scaleY(0.8f).setStartDelay(0).setDuration(200)
                 .setInterpolator(Motion.emphasizedAccel).withEndAction { canvas.removeView(c) }.start()
         }
         cards.clear()
         cards.addAll(next)
-        applyCanvasHeight()
         updateHeader()
         refreshSelection()
         for (c in fresh) {
-            val i = cards.indexOf(c)
-            c.translationX = slotX(i).toFloat()
-            c.translationY = slotY(i).toFloat()
-            c.scaleX = 0.6f
-            c.scaleY = 0.6f
+            c.slot = cards.indexOf(c).toFloat()
+            c.held = true
+            c.translationX = pad.toFloat()
+            c.scaleX = 0.7f
+            c.scaleY = 0.7f
             c.alpha = 0f
             c.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(380)
-                .setInterpolator(Motion.spring).start()
+                .setInterpolator(Motion.spring).withEndAction { c.held = false; layoutStack() }.start()
         }
         reslot(animated)
     }
 
     private fun reslot(animated: Boolean) {
-        cards.forEachIndexed { i, c ->
-            val x = slotX(i).toFloat()
-            val y = slotY(i).toFloat()
-            if (!animated) {
-                c.translationX = x
-                c.translationY = y
-            } else {
-                c.animate().translationX(x).translationY(y).setStartDelay(0).setDuration(380)
-                    .setInterpolator(Motion.emphasizedDecel).start()
-            }
+        spAnim?.cancel()
+        val m = maxScroll()
+        val sp1 = if (scrollToEndNext) m else sp.coerceIn(0f, m)
+        scrollToEndNext = false
+        if (!animated) {
+            cards.forEachIndexed { i, c -> c.slot = i.toFloat() }
+            sp = sp1
+            layoutStack()
+            return
         }
+        val from = cards.map { it.slot }
+        val sp0 = sp
+        val va = ValueAnimator.ofFloat(0f, 1f)
+        va.duration = 380
+        va.interpolator = Motion.emphasizedDecel
+        va.addUpdateListener {
+            val t = it.animatedValue as Float
+            cards.forEachIndexed { i, c -> c.slot = from[i] + (i - from[i]) * t }
+            sp = sp0 + (sp1 - sp0) * t
+            layoutStack()
+        }
+        spAnim = va
+        va.start()
     }
 
     private fun refreshSelection() {
@@ -625,7 +743,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
     private fun enterGroup(g: TabGroup?) {
         if (busy) return
         openGroup = g
-        scroll.scrollTo(0, 0)
+        sp = 0f
         syncCards(true)
     }
 
@@ -664,8 +782,9 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         val cur = cards.indexOfFirst { it.holds(curT) }.coerceAtLeast(0)
         refreshSelection()
         cards.forEachIndexed { i, c ->
+            c.held = true
             c.alpha = 0f
-            if (i != cur) { c.scaleX = 0.8f; c.scaleY = 0.8f }
+            if (i != cur) { c.scaleX = 0.85f; c.scaleY = 0.85f }
         }
         viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
@@ -677,9 +796,8 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
     }
 
     private fun runOpen(cur: Int, curT: Tab) {
-        val viewportH = scroll.height
-        val maxScroll = max(0, canvasHeight() - viewportH)
-        scroll.scrollTo(0, (slotY(cur) - (viewportH - cardH) / 2).coerceIn(0, maxScroll))
+        sp = (pad + cur * pitch - a.dp(16)).toFloat().coerceIn(0f, maxScroll())
+        cards.forEach { it.translationY = yOf(it) }
 
         val from = pageBox()
         val to = thumbBoxOf(cards[cur])
@@ -696,7 +814,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
             .setInterpolator(Motion.spring).start()
         cards.forEachIndexed { i, c ->
             if (i != cur) {
-                c.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                c.animate().alpha(alphaOf(c)).scaleX(scaleOf(c)).scaleY(scaleOf(c))
                     .setStartDelay(min(abs(i - cur), 6) * 25L).setDuration(380)
                     .setInterpolator(Motion.emphasizedDecel).start()
             }
@@ -705,6 +823,8 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
             val c = cards[cur]
             c.alpha = 1f
             hero.visibility = GONE
+            cards.forEach { it.held = false }
+            layoutStack()
             busy = false
             host.gridShown()
         }
@@ -780,6 +900,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
     private fun dismissCard(c: Card, dir: Float) {
         if (busy || c !in cards || c.group != null) return
         c.animate().cancel()
+        c.held = true
         val anim = c.animate().alpha(0f).setStartDelay(0).setDuration(220).setInterpolator(Motion.emphasizedAccel)
         if (dir != 0f) anim.translationX(c.translationX + dir * c.width * 1.2f)
         else anim.scaleX(0.7f).scaleY(0.7f)
@@ -805,6 +926,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         buildCards()
         refreshSelection()
         val n = cards[0]
+        n.held = true
         n.scaleX = 0.6f
         n.scaleY = 0.6f
         n.alpha = 0f
@@ -818,9 +940,9 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         val g = openGroup
         val idx = if (g != null) host.gridNewInGroup(g) else host.gridNew()
         val tab = host.tabList[idx]
+        scrollToEnd()
         syncCards(true)
         val c = cards.firstOrNull { it.holds(tab) } ?: return
-        scroll.post { scroll.smoothScrollTo(0, max(0, canvasHeight() - scroll.height)) }
         postDelayed({ closeInto(c, tab) }, 360)
     }
 
@@ -907,10 +1029,10 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         if (busy) return
         val tab = host.tabList[host.gridNewInGroup(g)]
         openGroup = g
-        scroll.scrollTo(0, 0)
+        sp = 0f
+        scrollToEnd()
         syncCards(true)
         val c = cards.firstOrNull { it.holds(tab) } ?: return
-        scroll.post { scroll.smoothScrollTo(0, max(0, canvasHeight() - scroll.height)) }
         postDelayed({ closeInto(c, tab) }, 360)
     }
 
