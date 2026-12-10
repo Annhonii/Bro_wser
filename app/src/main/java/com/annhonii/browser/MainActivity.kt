@@ -867,6 +867,16 @@ open class MainActivity : Activity(), TabGrid.Host {
         refreshPill()
     }
 
+    override fun gridPageReady(cb: () -> Unit) {
+        val w = curTab()?.web
+        if (w == null) { cb(); return }
+        if (Build.VERSION.SDK_INT >= 23) {
+            w.postVisualStateCallback(System.nanoTime(), object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) { w.postDelayed({ cb() }, 30) }
+            })
+        } else w.postDelayed({ cb() }, 150)
+    }
+
     override fun gridShown() { mainUi.visibility = View.INVISIBLE }
 
     override fun gridHidden() { mainUi.visibility = View.VISIBLE }

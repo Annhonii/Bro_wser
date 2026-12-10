@@ -66,6 +66,8 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         fun gridClose(i: Int): Boolean
         /** Create a new tab and return its index. */
         fun gridNew(): Int
+        /** Calls [cb] once the current tab's WebView has really painted (so covering it can end without a blink). */
+        fun gridPageReady(cb: () -> Unit)
         fun gridShown()
         fun gridHidden()
 
@@ -859,9 +861,17 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         flyHero(from, to, a.dpf(10f), 0f, 340, Motion.emphasizedDecel) {
             // The backdrop stayed opaque during the flight so the page underneath is never glimpsed
             // half-loaded; now hero and backdrop dissolve together into the real page.
-            bg.animate().alpha(0f).setStartDelay(40).setDuration(200).setInterpolator(Motion.standard).start()
-            hero.animate().alpha(0f).setStartDelay(40).setDuration(200).setInterpolator(Motion.standard)
-                .withEndAction { finishClose() }.start()
+            var done = false
+            val dissolve = Runnable {
+                if (!done) {
+                    done = true
+                    bg.animate().alpha(0f).setStartDelay(0).setDuration(180).setInterpolator(Motion.standard).start()
+                    hero.animate().alpha(0f).setStartDelay(0).setDuration(180).setInterpolator(Motion.standard)
+                        .withEndAction { finishClose() }.start()
+                }
+            }
+            host.gridPageReady { dissolve.run() }
+            postDelayed(dissolve, 700)
         }
     }
 
