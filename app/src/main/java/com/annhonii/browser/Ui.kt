@@ -36,6 +36,14 @@ object Ui {
 
     fun column(c: Context) = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
 
+    /** Plain highlight-on-press background (iOS style, no ripple). */
+    fun ripple(c: Context, v: View) {
+        v.background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), rr(Ds.fill2, 0f))
+            addState(intArrayOf(), rr(0, 0f))
+        }
+    }
+
     /** Gap between groups of rows. */
     fun gap(c: Context, dp: Int = 16): View = View(c).apply {
         layoutParams = LinearLayout.LayoutParams(MATCH, c.dp(dp))
