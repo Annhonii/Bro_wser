@@ -88,6 +88,7 @@ open class MainActivity : Activity(), TabGrid.Host {
     private lateinit var capsule: FrameLayout
     private lateinit var thumb: View
     private lateinit var numRow: LinearLayout
+    private lateinit var tabCount: TextView
     private var chipFirst = 0
     private var shownChips = 0
     private var lastActiveChip = -1
@@ -318,6 +319,20 @@ open class MainActivity : Activity(), TabGrid.Host {
         capsule.addView(numRow, FP(MATCH, MATCH))
         tabsPill.addView(capsule, LinearLayout.LayoutParams(dp(48), dp(40)))
         bottom.addView(tabsPill, FP(MATCH, MATCH))
+        // tab manager button, far right
+        val mgr = FrameLayout(this).apply {
+            setOnClickListener { showTabs() }
+            pressable(0.88f)
+        }
+        tabCount = TextView(this).apply {
+            textSize = 12f
+            typeface = Ds.semibold
+            gravity = Gravity.CENTER
+            setTextColor(Ds.label)
+            background = rr(0, dpf(5f), Ds.label, dp(2))
+        }
+        mgr.addView(tabCount, FP(dp(24), dp(20), Gravity.CENTER))
+        bottom.addView(mgr, FP(dp(48), dp(48), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(10) })
         mainUi.addView(bottom, LinearLayout.LayoutParams(MATCH, dp(54)))
         setupPill()
         root.addView(mainUi, FP(MATCH, MATCH))
@@ -509,7 +524,8 @@ open class MainActivity : Activity(), TabGrid.Host {
     private fun refreshChips(anim: Boolean) {
         val n = tabs.size
         if (n == 0) return
-        val show = min(n, 7)
+        val show = min(n, 4)
+        tabCount.text = n.toString()
         if (!scrubbing) chipFirst = (curIdx - show / 2).coerceIn(0, n - show)
         shownChips = show
         val lp = capsule.layoutParams
@@ -921,6 +937,15 @@ open class MainActivity : Activity(), TabGrid.Host {
         } else w.postDelayed({ cb() }, 150)
     }
 
+    override val gridIncognito: Boolean get() = incognito
+
+    override fun gridSwitchMode(toIncognito: Boolean) {
+        if (toIncognito == incognito) return
+        if (toIncognito) openIncognito()
+        else startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        grid.hideNow()
+    }
+
     override fun gridShown() { mainUi.visibility = View.INVISIBLE }
 
     override fun gridHidden() { mainUi.visibility = View.VISIBLE }
@@ -974,7 +999,7 @@ open class MainActivity : Activity(), TabGrid.Host {
                         val k = chipAt(e.x, false)
                         if (k >= 0) {
                             val i = chipFirst + k
-                            if (i == curIdx) showTabs() else scrubTo(i, true)
+                            if (i != curIdx) scrubTo(i, true)
                         }
                     }
                     scrubbing = false

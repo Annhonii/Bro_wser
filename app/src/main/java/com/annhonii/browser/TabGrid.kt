@@ -69,6 +69,10 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         /** Calls [cb] once the current tab's WebView has really painted (so covering it can end without a blink). */
         fun gridPageReady(cb: () -> Unit)
         fun gridShown()
+        /** True when this grid belongs to the incognito window. */
+        val gridIncognito: Boolean
+        /** Segmented control at the top: jump to the normal or the incognito window. */
+        fun gridSwitchMode(toIncognito: Boolean)
         fun gridHidden()
 
         // ---- groups
@@ -92,6 +96,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
     private val bg = View(a)
     private val title = TextView(a)
     private val headerRow = LinearLayout(a)
+    private val segment = LinearLayout(a)
     private val backBtn = a.icon(R.drawable.ic_back, Ds.label, 48, 12)
     private val dot = View(a)
     private val menuBtn = a.icon(R.drawable.ic_more, Ds.label, 48, 12)
@@ -141,6 +146,26 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         backBtn.pressable(0.88f)
         menuBtn.setOnClickListener { openGroup?.let { showGroupMenu(it) } }
         menuBtn.pressable(0.88f)
+        segment.apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rr(Ds.fill2, a.dpf(9f))
+            setPadding(a.dp(2), a.dp(2), a.dp(2), a.dp(2))
+        }
+        for (inc in booleanArrayOf(false, true)) {
+            val sel = host.gridIncognito == inc
+            segment.addView(TextView(a).apply {
+                text = if (inc) "Incognito" else "Normal"
+                textSize = 13f
+                typeface = if (sel) Ds.semibold else Ds.regular
+                gravity = Gravity.CENTER
+                setTextColor(if (sel) Ds.label else Ds.label2)
+                if (sel) background = rr(if (Ds.dark) 0xFF636366.toInt() else Ds.bg, a.dpf(7f))
+                setOnClickListener { if (!sel) host.gridSwitchMode(inc) }
+            }, LinearLayout.LayoutParams(0, MATCH, 1f))
+        }
+        col.addView(segment, LinearLayout.LayoutParams(MATCH, a.dp(36)).apply {
+            topMargin = a.dp(8); marginStart = a.dp(48); marginEnd = a.dp(48)
+        })
         col.addView(headerRow, LinearLayout.LayoutParams(MATCH, a.dp(64)))
         canvas.clipChildren = true
         installCanvasScroll()
@@ -437,8 +462,6 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
                         }
                         if (drag) {
                             v.translationX = baseX + dx
-                            v.alpha = 1f - min(1f, abs(dx) / (v.width * 0.9f))
-                            v.rotation = dx / v.width * 6f
                         }
                     }
                     MotionEvent.ACTION_UP -> {
@@ -723,6 +746,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
 
     private fun updateHeader() {
         val g = openGroup
+        segment.visibility = if (g == null) VISIBLE else GONE
         if (g == null) {
             backBtn.visibility = GONE
             dot.visibility = GONE
@@ -922,9 +946,9 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         if (busy || c !in cards || c.group != null) return
         c.animate().cancel()
         c.held = true
-        val anim = c.animate().alpha(0f).setStartDelay(0).setDuration(220).setInterpolator(Motion.emphasizedAccel)
-        if (dir != 0f) anim.translationX(c.translationX + dir * c.width * 1.2f)
-        else anim.scaleX(0.7f).scaleY(0.7f)
+        val anim = c.animate().setStartDelay(0)
+        if (dir != 0f) anim.translationX(dir * (c.width + pad * 2f)).setDuration(240).setInterpolator(Motion.emphasizedDecel)
+        else anim.alpha(0f).scaleX(0.7f).scaleY(0.7f).setDuration(220).setInterpolator(Motion.emphasizedAccel)
         anim.withEndAction { removeCard(c) }.start()
     }
 
