@@ -29,6 +29,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.WindowManager
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
@@ -150,6 +151,7 @@ open class MainActivity : Activity(), TabGrid.Host {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (incognito) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         Ds.init(this, incognito)
         if (incognito) startIncognitoSession()
         StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().build())
@@ -612,9 +614,9 @@ open class MainActivity : Activity(), TabGrid.Host {
     internal fun endIncognito() {
         if (!incognito) return
         if (DownloadService.tasks.any { it.state == DownloadService.STATE_RUNNING }) {
-            panels.confirm("Close incognito?", "Downloads in progress will stop.", "Close") { finishAndRemoveTask() }
+            panels.confirm("Close incognito?", "Downloads in progress will stop.", "Close") { finish() }
         } else {
-            finishAndRemoveTask()
+            finish()
         }
     }
 
@@ -623,7 +625,7 @@ open class MainActivity : Activity(), TabGrid.Host {
             snack("Incognito needs Android 9 or newer")
             return
         }
-        startActivity(Intent(this, IncognitoActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        startActivity(Intent(this, IncognitoActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
     }
 
     internal fun openNormal() {
@@ -942,7 +944,7 @@ open class MainActivity : Activity(), TabGrid.Host {
     override fun gridSwitchMode(toIncognito: Boolean) {
         if (toIncognito == incognito) return
         if (toIncognito) openIncognito()
-        else startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        else { grid.hideNow(); endIncognito(); return }
         grid.hideNow()
     }
 

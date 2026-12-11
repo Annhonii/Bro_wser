@@ -55,9 +55,7 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="false"
             android:label="Bro_wser Incognito"
-            android:launchMode="singleTask"
             android:process=":incognito"
-            android:taskAffinity="${applicationId}.incognito"
             android:windowSoftInputMode="adjustResize" />
         <service
             android:name=".IncognitoDownloadService"

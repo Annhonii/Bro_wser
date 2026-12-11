@@ -119,10 +119,6 @@ class Panels(private val m: MainActivity) {
             m.snack("Cache cleared")
         })
         if (m.incognito) {
-            box.addView(Ui.row(m, R.drawable.ic_person, "Normal browser", "Incognito tabs stay open") {
-                sheet.dismiss()
-                m.openNormal()
-            })
             box.addView(Ui.row(m, R.drawable.ic_exit, "Close incognito", "Deletes this session's data") {
                 sheet.dismiss()
                 m.endIncognito()
