@@ -84,8 +84,10 @@ open class MainActivity : Activity(), TabGrid.Host {
     private lateinit var urlBar: EditText
     private lateinit var actionBtn: ImageView
     private lateinit var progress: ProgressLine
-    private lateinit var tabsPill: FrameLayout
-    private lateinit var countTv: TextView
+    private lateinit var tabsPill: LinearLayout
+    private var chipFirst = 0
+    private var lastActiveChip = -1
+    private var scrubbing = false
     private lateinit var fullscreen: FrameLayout
     private lateinit var grid: TabGrid
     private lateinit var sheetLayer: FrameLayout
@@ -294,30 +296,14 @@ open class MainActivity : Activity(), TabGrid.Host {
         pageArea.addView(peekHost, FP(MATCH, MATCH))
         mainUi.addView(pageArea, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
-        // ---- bottom: toolbar with one wide tab button showing the count
+        // ---- bottom: numbered tab chips (active one highlighted; hold + slide to switch)
         val bottom = FrameLayout(this).apply { clipChildren = false; setBackgroundColor(Ds.bg) }
         bottom.addView(View(this).apply { setBackgroundColor(Ds.sep) }, FP(MATCH, 1, Gravity.TOP))
-        tabsPill = FrameLayout(this).apply { background = rr(Ds.fill, dpf(Ds.R_FIELD)) }
-        countTv = TextView(this).apply {
-            text = "1"
-            textSize = 12f
-            typeface = Ds.semibold
+        tabsPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setTextColor(Ds.label)
-            background = rr(0, dpf(5f), Ds.label, dp(2))
         }
-        tabsPill.addView(countTv, FP(dp(24), dp(20), Gravity.CENTER))
-        tabsPill.addView(
-            icon(R.drawable.ic_chevron, Ds.label, 18).apply { alpha = 0.3f; rotation = 180f },
-            FP(dp(18), dp(18), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(14) }
-        )
-        tabsPill.addView(
-            icon(R.drawable.ic_chevron, Ds.label, 18).apply { alpha = 0.3f },
-            FP(dp(18), dp(18), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(14) }
-        )
-        bottom.addView(tabsPill, FP(MATCH, dp(38), Gravity.CENTER).apply {
-            marginStart = dp(72); marginEnd = dp(72)
-        })
+        bottom.addView(tabsPill, FP(MATCH, MATCH))
         mainUi.addView(bottom, LinearLayout.LayoutParams(MATCH, dp(54)))
         setupPill()
         root.addView(mainUi, FP(MATCH, MATCH))
@@ -499,23 +485,66 @@ open class MainActivity : Activity(), TabGrid.Host {
         }.start()
     }
 
-    /** The tab pill gets an outline in the colour of the current tab's group. */
-    private fun refreshPill() {
-        val g = curTab()?.group
-        tabsPill.background = if (g != null) rr(Ds.fill, dpf(Ds.R_FIELD), g.color, dp(2))
-        else rr(Ds.fill, dpf(Ds.R_FIELD))
+    private val chipW get() = dp(40)
+
+    private fun refreshPill() = refreshChips(false)
+
+    private fun updateTabCount(anim: Boolean = false) = refreshChips(anim)
+
+    /** One numbered chip per tab (max 7 around the active one); a group colours the chip's outline. */
+    private fun refreshChips(anim: Boolean) {
+        val n = tabs.size
+        if (n == 0) return
+        val show = min(n, 7)
+        if (!scrubbing) chipFirst = (curIdx - show / 2).coerceIn(0, n - show)
+        tabsPill.removeAllViews()
+        for (k in 0 until show) {
+            val i = chipFirst + k
+            if (i !in tabs.indices) break
+            val active = i == curIdx
+            val gc = tabs[i].group?.color
+            val tv = TextView(this).apply {
+                text = (i + 1).toString()
+                textSize = 15f
+                typeface = if (active) Ds.semibold else Ds.regular
+                gravity = Gravity.CENTER
+                setTextColor(if (active) Ds.onTint else Ds.label2)
+                background = when {
+                    active && gc != null -> rr(Ds.tint, dpf(10f), gc, dp(2))
+                    active -> rr(Ds.tint, dpf(10f))
+                    gc != null -> rr(0, dpf(10f), gc, dp(1))
+                    else -> null
+                }
+            }
+            tabsPill.addView(tv, LinearLayout.LayoutParams(dp(36), dp(32)).apply {
+                marginStart = dp(2); marginEnd = dp(2)
+            })
+            if (active && i != lastActiveChip) {
+                tv.scaleX = 0.8f; tv.scaleY = 0.8f
+                tv.animate().scaleX(1f).scaleY(1f).setDuration(360).setInterpolator(Motion.spring).start()
+            }
+        }
+        lastActiveChip = curIdx
     }
 
-    private fun updateTabCount(anim: Boolean = false) {
-        refreshPill()
-        val n = tabs.size.toString()
-        if (countTv.text.toString() == n) return
-        if (!anim) { countTv.text = n; return }
-        countTv.animate().translationY(-dp(10).toFloat()).alpha(0f).setDuration(90).withEndAction {
-            countTv.text = n
-            countTv.translationY = dp(10).toFloat()
-            countTv.animate().translationY(0f).alpha(1f).setDuration(300).setInterpolator(Motion.spring).start()
-        }.start()
+    /** Chip index (0-based within the visible window) under local x, or -1 when outside the chips. */
+    private fun chipAt(x: Float, clamp: Boolean): Int {
+        val cnt = tabsPill.childCount
+        if (cnt == 0) return -1
+        val left = (tabsPill.width - cnt * chipW) / 2f
+        val k = Math.floor(((x - left) / chipW).toDouble()).toInt()
+        return if (clamp) k.coerceIn(0, cnt - 1) else if (k in 0 until cnt) k else -1
+    }
+
+    private fun scrubTo(i: Int, first: Boolean) {
+        if (i == curIdx || i !in tabs.indices) return
+        val dir = if (i > curIdx) 1f else -1f
+        selectTab(i, first)
+        tabsPill.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        webHost.animate().cancel()
+        webHost.translationX = dir * dp(40)
+        webHost.alpha = 0.3f
+        webHost.animate().translationX(0f).alpha(1f).setDuration(320).setInterpolator(Motion.spring).start()
     }
 
     // ---------- tabs ----------
@@ -894,40 +923,42 @@ open class MainActivity : Activity(), TabGrid.Host {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupPill() {
-        var downX = 0f
-        var dragging = false
-        var vt: VelocityTracker? = null
+        var downRawX = 0f
+        var firstSwitch = true
         val slop = ViewConfiguration.get(this).scaledTouchSlop
         tabsPill.setOnTouchListener { v, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = e.rawX
-                    dragging = false
-                    vt = VelocityTracker.obtain().also { it.addMovement(e) }
-                    v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start()
+                    downRawX = e.rawX
+                    scrubbing = false
+                    firstSwitch = true
                     webHost.animate().cancel()
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    vt?.addMovement(e)
-                    val dx = e.rawX - downX
-                    if (!dragging && abs(dx) > slop) {
-                        dragging = true
+                    if (!scrubbing && abs(e.rawX - downRawX) > slop) {
+                        scrubbing = true
                         v.parent.requestDisallowInterceptTouchEvent(true)
                         hideKeyboard()
-                        curTab()?.let { captureThumb(it) }
                     }
-                    if (dragging) swipeMove(dx)
+                    if (scrubbing) {
+                        val k = chipAt(e.x, true)
+                        if (k >= 0) {
+                            val i = chipFirst + k
+                            if (i != curIdx) { scrubTo(i, firstSwitch); firstSwitch = false }
+                        }
+                    }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    vt?.addMovement(e)
-                    vt?.computeCurrentVelocity(1000)
-                    val vx = vt?.xVelocity ?: 0f
-                    vt?.recycle()
-                    vt = null
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(380).setInterpolator(Motion.spring).start()
                     val up = e.actionMasked == MotionEvent.ACTION_UP
-                    if (dragging) swipeEnd(e.rawX - downX, vx, up)
-                    else if (up) showTabs()
+                    if (!scrubbing && up) {
+                        val k = chipAt(e.x, false)
+                        if (k >= 0) {
+                            val i = chipFirst + k
+                            if (i == curIdx) showTabs() else scrubTo(i, true)
+                        }
+                    }
+                    scrubbing = false
+                    refreshChips(false)
                 }
             }
             true
