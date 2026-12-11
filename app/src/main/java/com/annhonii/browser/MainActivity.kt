@@ -85,7 +85,11 @@ open class MainActivity : Activity(), TabGrid.Host {
     private lateinit var actionBtn: ImageView
     private lateinit var progress: ProgressLine
     private lateinit var tabsPill: LinearLayout
+    private lateinit var capsule: FrameLayout
+    private lateinit var thumb: View
+    private lateinit var numRow: LinearLayout
     private var chipFirst = 0
+    private var shownChips = 0
     private var lastActiveChip = -1
     private var scrubbing = false
     private lateinit var fullscreen: FrameLayout
@@ -303,6 +307,16 @@ open class MainActivity : Activity(), TabGrid.Host {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
+        capsule = FrameLayout(this).apply { background = rr(Ds.fill, dpf(20f)) }
+        thumb = View(this).apply { background = rr(Ds.tint, dpf(16f)) }
+        capsule.addView(thumb, FP(dp(36), dp(32), Gravity.START or Gravity.CENTER_VERTICAL))
+        numRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, dp(4), 0)
+        }
+        capsule.addView(numRow, FP(MATCH, MATCH))
+        tabsPill.addView(capsule, LinearLayout.LayoutParams(dp(48), dp(40)))
         bottom.addView(tabsPill, FP(MATCH, MATCH))
         mainUi.addView(bottom, LinearLayout.LayoutParams(MATCH, dp(54)))
         setupPill()
@@ -497,7 +511,11 @@ open class MainActivity : Activity(), TabGrid.Host {
         if (n == 0) return
         val show = min(n, 7)
         if (!scrubbing) chipFirst = (curIdx - show / 2).coerceIn(0, n - show)
-        tabsPill.removeAllViews()
+        shownChips = show
+        val lp = capsule.layoutParams
+        lp.width = show * chipW + dp(8)
+        capsule.layoutParams = lp
+        numRow.removeAllViews()
         for (k in 0 until show) {
             val i = chipFirst + k
             if (i !in tabs.indices) break
@@ -509,30 +527,27 @@ open class MainActivity : Activity(), TabGrid.Host {
                 typeface = if (active) Ds.semibold else Ds.regular
                 gravity = Gravity.CENTER
                 setTextColor(if (active) Ds.onTint else Ds.label2)
-                background = when {
-                    active && gc != null -> rr(Ds.tint, dpf(10f), gc, dp(2))
-                    active -> rr(Ds.tint, dpf(10f))
-                    gc != null -> rr(0, dpf(10f), gc, dp(1))
-                    else -> null
-                }
+                if (gc != null) background = rr(0, dpf(16f), gc, dp(if (active) 2 else 1))
             }
-            tabsPill.addView(tv, LinearLayout.LayoutParams(dp(36), dp(32)).apply {
+            numRow.addView(tv, LinearLayout.LayoutParams(dp(36), dp(32)).apply {
                 marginStart = dp(2); marginEnd = dp(2)
             })
-            if (active && i != lastActiveChip) {
-                tv.scaleX = 0.8f; tv.scaleY = 0.8f
-                tv.animate().scaleX(1f).scaleY(1f).setDuration(360).setInterpolator(Motion.spring).start()
-            }
+        }
+        if (!scrubbing) {
+            val x = dp(4) + (curIdx - chipFirst) * chipW + dp(2)
+            thumb.animate().cancel()
+            if (anim || thumb.width == 0 || lastActiveChip == -1) thumb.translationX = x.toFloat()
+            else thumb.animate().translationX(x.toFloat()).scaleX(1f).scaleY(1f)
+                .setDuration(380).setInterpolator(Motion.spring).start()
         }
         lastActiveChip = curIdx
     }
 
     /** Chip index (0-based within the visible window) under local x, or -1 when outside the chips. */
     private fun chipAt(x: Float, clamp: Boolean): Int {
-        val cnt = tabsPill.childCount
+        val cnt = shownChips
         if (cnt == 0) return -1
-        val left = (tabsPill.width - cnt * chipW) / 2f
-        val k = Math.floor(((x - left) / chipW).toDouble()).toInt()
+        val k = Math.floor(((x - capsule.left - dp(4)) / chipW).toDouble()).toInt()
         return if (clamp) k.coerceIn(0, cnt - 1) else if (k in 0 until cnt) k else -1
     }
 
@@ -939,8 +954,13 @@ open class MainActivity : Activity(), TabGrid.Host {
                         scrubbing = true
                         v.parent.requestDisallowInterceptTouchEvent(true)
                         hideKeyboard()
+                        thumb.animate().cancel()
+                        thumb.animate().scaleX(1.1f).scaleY(1.1f).setDuration(160).setInterpolator(Motion.standard).start()
                     }
                     if (scrubbing) {
+                        val lo = dp(6).toFloat()
+                        val hi = (dp(4) + (shownChips - 1) * chipW + dp(2)).toFloat()
+                        thumb.translationX = (e.x - capsule.left - dp(18)).coerceIn(lo, hi)
                         val k = chipAt(e.x, true)
                         if (k >= 0) {
                             val i = chipFirst + k
