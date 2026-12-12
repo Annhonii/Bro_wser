@@ -97,11 +97,7 @@ class Panels(private val m: MainActivity) {
             m, R.drawable.ic_translate, "Translate page",
             tab.translatedTo?.let { "Translated to $it" }
         ) { sheet.dismiss(); translate() })
-        val nv = tab.sniffed.size
-        box.addView(Ui.row(
-            m, R.drawable.ic_download, "Download video",
-            if (nv > 0) "$nv found on this page" else "Play the video first, then tap here"
-        ) { sheet.dismiss(); videos() })
+        val videoAt = box.childCount   // the video row is slotted in here only while something is playing
         box.addView(divider())
 
         box.addView(Ui.switchRow(m, R.drawable.ic_desktop, "Desktop site", null,
@@ -127,6 +123,21 @@ class Panels(private val m: MainActivity) {
             box.addView(Ui.row(m, R.drawable.ic_exit, "Exit") { m.finish() })
         }
         sheet.show(box)
+        // "Download video" only appears while a video on the page is actually playing.
+        w?.evaluateJavascript(
+            "(function(){var v=document.getElementsByTagName('video');" +
+                "for(var i=0;i<v.length;i++){if(!v[i].paused&&!v[i].ended)return true}return false})()"
+        ) { res ->
+            if (res == "true" && !m.isFinishing && box.isAttachedToWindow) {
+                val nv = tab.sniffed.size
+                val row = Ui.row(
+                    m, R.drawable.ic_download, "Download video",
+                    if (nv > 0) "$nv found on this page" else "Playing on this page"
+                ) { sheet.dismiss(); videos() }
+                box.addView(row, minOf(videoAt, box.childCount))
+                Ui.group(box)
+            }
+        }
     }
 
     // ---------- site settings ----------
