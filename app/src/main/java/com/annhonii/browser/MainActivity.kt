@@ -310,9 +310,12 @@ open class MainActivity : Activity(), TabGrid.Host {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        capsule = FrameLayout(this)
-        thumb = View(this).apply { background = rr(Ds.secondaryContainer, dpf(16f)) }
-        capsule.addView(thumb, FP(dp(52), dp(32), Gravity.START or Gravity.CENTER_VERTICAL))
+        capsule = FrameLayout(this).apply { background = rr(Ds.surfaceContainerHighest, dpf(100f)) }
+        thumb = View(this).apply {
+            background = rr(Color.WHITE, dpf(100f))
+            elevation = dpf(2f)
+        }
+        capsule.addView(thumb, FP(dp(60), dp(40), Gravity.START or Gravity.CENTER_VERTICAL))
         numRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -518,7 +521,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         }.start()
     }
 
-    private val chipW get() = dp(56)
+    private val chipW get() = dp(64)
 
     private fun refreshPill() = refreshChips(false)
 
@@ -533,7 +536,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         if (!scrubbing) chipFirst = (curIdx - show / 2).coerceIn(0, n - show)
         shownChips = show
         val lp = capsule.layoutParams
-        lp.width = show * chipW + dp(8)
+        lp.width = 4 * chipW + dp(8)
         capsule.layoutParams = lp
         numRow.removeAllViews()
         for (k in 0 until show) {
@@ -546,10 +549,10 @@ open class MainActivity : Activity(), TabGrid.Host {
                 textSize = 15f
                 typeface = if (active) Ds.semibold else Ds.regular
                 gravity = Gravity.CENTER
-                setTextColor(if (active) Ds.onSecondaryContainer else Ds.onSurfaceVariant)
+                setTextColor(if (active) 0xFF1F1F1F.toInt() else Ds.onSurfaceVariant)
                 if (gc != null) background = rr(0, dpf(16f), gc, dp(if (active) 2 else 1))
             }
-            numRow.addView(tv, LinearLayout.LayoutParams(dp(52), dp(32)).apply {
+            numRow.addView(tv, LinearLayout.LayoutParams(dp(60), dp(40)).apply {
                 marginStart = dp(2); marginEnd = dp(2)
             })
         }
@@ -990,7 +993,7 @@ open class MainActivity : Activity(), TabGrid.Host {
                     if (scrubbing) {
                         val lo = dp(6).toFloat()
                         val hi = (dp(4) + (shownChips - 1) * chipW + dp(2)).toFloat()
-                        thumb.translationX = (e.x - capsule.left - dp(26)).coerceIn(lo, hi)
+                        thumb.translationX = (e.x - capsule.left - dp(30)).coerceIn(lo, hi)
                         val k = chipAt(e.x, true)
                         if (k >= 0) {
                             val i = chipFirst + k
