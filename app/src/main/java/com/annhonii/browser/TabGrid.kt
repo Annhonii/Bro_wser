@@ -261,21 +261,30 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
             iv.visibility = if (b == null) GONE else VISIBLE
         }
 
-        fun place(b: IntArray, r: Float) {
+        private val mat = Matrix()
+
+        /** [cheap] = per animation frame: lays the hero out directly, with no requestLayout up the tree. */
+        fun place(b: IntArray, r: Float, cheap: Boolean = false) {
             val lp = layoutParams as FLP
-            lp.width = max(b[2], 1)
-            lp.height = max(b[3], 1)
+            val w = max(b[2], 1)
+            val h = max(b[3], 1)
+            lp.width = w
+            lp.height = h
             lp.leftMargin = b[0]
             lp.topMargin = b[1]
             lp.gravity = Gravity.TOP or Gravity.START
-            layoutParams = lp
             corner = r
-            invalidateOutline()
             val bm = bmp
             if (bm != null && bm.width > 0) {
-                val s = b[2].toFloat() / bm.width
-                iv.imageMatrix = Matrix().apply { setScale(s, s) }
+                val s = w.toFloat() / bm.width
+                mat.setScale(s, s)
+                iv.imageMatrix = mat
             }
+            if (cheap && isAttachedToWindow && !isLayoutRequested) {
+                measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+                layout(b[0], b[1], b[0] + w, b[1] + h)
+            } else layoutParams = lp
+            invalidateOutline()
         }
     }
 
@@ -283,10 +292,11 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         val va = ValueAnimator.ofFloat(0f, 1f)
         va.duration = dur
         va.interpolator = ip
+        val box = IntArray(4)
         va.addUpdateListener {
             val t = it.animatedValue as Float
-            val box = IntArray(4) { i -> (from[i] + (to[i] - from[i]) * t).toInt() }
-            hero.place(box, r0 + (r1 - r0) * t)
+            for (i in 0 until 4) box[i] = (from[i] + (to[i] - from[i]) * t).toInt()
+            hero.place(box, r0 + (r1 - r0) * t, true)
         }
         va.onEnd(end)
         va.start()
@@ -436,7 +446,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
                         longFired = false
                         vt = VelocityTracker.obtain().also { it.addMovement(e) }
                         vdrag = false
-                        spAnim?.cancel()
+                        stopSp()
                         v.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                     }
                     MotionEvent.ACTION_MOVE -> {
@@ -541,6 +551,8 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
 
     private var sp = 0f
     private var spAnim: ValueAnimator? = null
+    private val spPhys = Phys { sp = it; layoutStack() }
+    private fun stopSp() { spAnim?.cancel(); spPhys.cancel() }
     private var scrollToEndNext = false
     private val pitch get() = a.dp(72)
 
@@ -566,14 +578,20 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
 
     private fun layoutStack() {
         if (closing) return
+        val canvasH = canvas.height.toFloat()
         for (c in cards) {
             c.translationY = yOf(c)
             if (!c.held) {
                 c.translationX = pad.toFloat()
-                c.scaleX = scaleOf(c)
-                c.scaleY = scaleOf(c)
-                c.alpha = alphaOf(c)
-            }
+                val sc = scaleOf(c)
+                c.scaleX = sc
+                c.scaleY = sc
+                val al = alphaOf(c)
+                c.alpha = al
+                // cards that are off screen or fully faded are not drawn at all
+                val vis = if (al <= 0.01f || c.translationY > canvasH) INVISIBLE else VISIBLE
+                if (c.visibility != vis) c.visibility = vis
+            } else if (c.visibility != VISIBLE) c.visibility = VISIBLE
         }
     }
 
@@ -597,14 +615,15 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
     private fun endScroll(v: Float) {
         if (busy) return
         val m = maxScroll()
-        if (sp < 0f || sp > m) { animateSp(sp.coerceIn(0f, m), 460, Motion.spring); return }
-        val target = (sp + v * 0.28f).coerceIn(0f, m)
-        if (abs(target - sp) < 2f) return
-        animateSp(target, (320 + abs(v) / 6f).toLong().coerceAtMost(760), DecelerateInterpolator(2f))
+        // real physics: keeps the release velocity, rubber-bands at the ends
+        spAnim?.cancel()
+        if (sp < 0f || sp > m) { spPhys.spring(sp, sp.coerceIn(0f, m), v, 0.9f, 16f, 0.5f, a); return }
+        if (abs(v) < 40f) return
+        spPhys.fling(sp, v, 0f, m, 3.4f, 0.5f, a)
     }
 
     private fun animateSp(to: Float, dur: Long, ip: Interpolator) {
-        spAnim?.cancel()
+        stopSp()
         val from = sp
         val va = ValueAnimator.ofFloat(from, to)
         va.duration = dur
@@ -621,7 +640,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         canvas.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    spAnim?.cancel()
+                    stopSp()
                     lastY = e.rawY
                     vt = VelocityTracker.obtain().also { it.addMovement(e) }
                 }
@@ -658,7 +677,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
     private fun buildCards() {
         cards.clear()
         canvas.removeAllViews()
-        spAnim?.cancel()
+        stopSp()
         val w = a.resources.displayMetrics.widthPixels
         cardW = w - 2 * pad
         cardH = cardW                       // square card, as wide as the screen
@@ -715,7 +734,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
     }
 
     private fun reslot(animated: Boolean) {
-        spAnim?.cancel()
+        stopSp()
         val m = maxScroll()
         val sp1 = if (scrollToEndNext) m else sp.coerceIn(0f, m)
         scrollToEndNext = false
@@ -846,7 +865,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
             if (i != cur) {
                 c.animate().alpha(alphaOf(c)).scaleX(scaleOf(c)).scaleY(scaleOf(c))
                     .setStartDelay(min(abs(i - cur), 6) * 25L).setDuration(380)
-                    .setInterpolator(Motion.emphasizedDecel).start()
+                    .setInterpolator(Motion.emphasizedDecel).withLayer().start()
             }
         }
         flyHero(from, to, 0f, a.dpf(20f), 360, Motion.emphasizedDecel) {
@@ -865,7 +884,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         if (busy || card !in cards) return
         busy = true
         closing = true
-        spAnim?.cancel()
+        stopSp()
         cards.forEach { it.animate().cancel() }
         host.gridSelect(host.tabList.indexOf(tab))
         val to = pageBox()
@@ -950,7 +969,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         val anim = c.animate().setStartDelay(0)
         if (dir != 0f) anim.translationX(dir * (c.width + pad * 2f)).setDuration(240).setInterpolator(Motion.emphasizedDecel)
         else anim.alpha(0f).scaleX(0.7f).scaleY(0.7f).setDuration(220).setInterpolator(Motion.emphasizedAccel)
-        anim.withEndAction { removeCard(c) }.start()
+        anim.withLayer().withEndAction { removeCard(c) }.start()
     }
 
     private fun removeCard(c: Card) {

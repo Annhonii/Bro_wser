@@ -14,6 +14,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Build
 import android.graphics.drawable.GradientDrawable
+import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
@@ -173,14 +174,125 @@ object Motion {
     fun springOf(zeta: Float, wn: Float): Interpolator {
         val wd = wn * sqrt(1f - zeta * zeta)
         val k = zeta / sqrt(1f - zeta * zeta)
+        val norm = 1f / (1f - exp(-zeta * wn * 0.6f) * (cos(wd * 0.6f) + k * sin(wd * 0.6f)))
         return Interpolator { t ->
             if (t >= 1f) 1f else {
-                val x = t * 0.6f * 1.0f   // 0..0.6s of physical time
-                (1f - exp(-zeta * wn * x) * (cos(wd * x) + k * sin(wd * x))) /
-                    (1f - exp(-zeta * wn * 0.6f) * (cos(wd * 0.6f) + k * sin(wd * 0.6f)))
+                val x = t * 0.6f   // 0..0.6s of physical time
+                (1f - exp(-zeta * wn * x) * (cos(wd * x) + k * sin(wd * x))) * norm
             }
         }
     }
+}
+
+/**
+ * Frame-rate independent physics (spring / fling) driven by Choreographer frame times, so it keeps the
+ * finger's release velocity and runs at whatever refresh rate the display actually uses.
+ * One instance animates one value; starting a new motion replaces the old one.
+ */
+class Phys(private val onValue: (Float) -> Unit) {
+    var value = 0f
+        private set
+    var velocity = 0f
+        private set
+    val running get() = active
+    private var active = false
+    private var last = 0L
+    private var target = 0f
+    private var wn = 0f
+    private var zeta = 0f
+    private var eps = 0.5f
+    private var fling = false
+    private var friction = 0f
+    private var lo = 0f
+    private var hi = 0f
+    private var scale = 1f
+    private var end: (() -> Unit)? = null
+    private val cb = Choreographer.FrameCallback { t -> frame(t) }
+
+    private fun durationScale(ctx: Context?): Float = try {
+        if (ctx == null) 1f else android.provider.Settings.Global.getFloat(
+            ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+    } catch (_: Throwable) { 1f }
+
+    /** Spring [from] to [to] keeping [v0] (units per second). Natural response about 0.35 s. */
+    fun spring(from: Float, to: Float, v0: Float = 0f, damping: Float = 0.86f, omega: Float = 18f,
+               eps: Float = 0.5f, ctx: Context? = null, onEnd: (() -> Unit)? = null) {
+        value = from; velocity = v0; target = to
+        zeta = damping; wn = omega; this.eps = eps; fling = false; end = onEnd
+        begin(ctx)
+    }
+
+    /** Friction fling from [from] with [v0]; running into [lo]..[hi] hands over to a spring (rubber band). */
+    fun fling(from: Float, v0: Float, lo: Float, hi: Float, friction: Float = 3.6f, eps: Float = 0.5f,
+              ctx: Context? = null, onEnd: (() -> Unit)? = null) {
+        value = from; velocity = v0; this.lo = lo; this.hi = hi
+        this.friction = friction; this.eps = eps; fling = true; end = onEnd
+        zeta = 0.9f; wn = 16f
+        begin(ctx)
+    }
+
+    private fun begin(ctx: Context?) {
+        scale = durationScale(ctx)
+        if (scale <= 0f) {   // animations switched off in system settings
+            if (!fling) { value = target; velocity = 0f; onValue(value) }
+            active = false; finish(); return
+        }
+        if (!active) { active = true; last = 0L; Choreographer.getInstance().postFrameCallback(cb) }
+        else last = 0L
+    }
+
+    fun cancel() {
+        if (!active) return
+        active = false
+        Choreographer.getInstance().removeFrameCallback(cb)
+        end = null
+    }
+
+    private fun finish() { val e = end; end = null; e?.invoke() }
+
+    private fun frame(nanos: Long) {
+        if (!active) return
+        if (last == 0L) { last = nanos; Choreographer.getInstance().postFrameCallback(cb); return }
+        var dt = ((nanos - last) / 1e9f).coerceIn(0f, 0.05f) / scale
+        last = nanos
+        // fixed small sub-steps keep the integration stable on slow frames
+        while (dt > 0f) {
+            val h = if (dt > 1f / 240f) 1f / 240f else dt
+            dt -= h
+            step(h)
+        }
+        onValue(value)
+        if (!active) { finish(); return }
+        Choreographer.getInstance().postFrameCallback(cb)
+    }
+
+    private fun step(h: Float) {
+        if (fling && (value in lo..hi)) {
+            velocity *= exp(-friction * h)
+            value += velocity * h
+            if (value < lo || value > hi) { target = value.coerceIn(lo, hi); fling = false; velocity *= 0.6f }
+            else if (kotlin.math.abs(velocity) < eps * 20f) { active = false }
+            return
+        }
+        if (fling) { target = value.coerceIn(lo, hi); fling = false }
+        val a = -wn * wn * (value - target) - 2f * zeta * wn * velocity
+        velocity += a * h
+        value += velocity * h
+        if (kotlin.math.abs(value - target) < eps && kotlin.math.abs(velocity) < eps * 12f) {
+            value = target; velocity = 0f; active = false
+        }
+    }
+}
+
+/** Runs [block] right after the view's first layout/draw pass, so heavy first-frame work never eats an animation's start. */
+fun View.afterFirstDraw(block: () -> Unit) {
+    viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+        override fun onPreDraw(): Boolean {
+            if (viewTreeObserver.isAlive) viewTreeObserver.removeOnPreDrawListener(this)
+            block()
+            return true
+        }
+    })
 }
 
 fun mix(a: Int, b: Int, t: Float): Int {
@@ -303,6 +415,11 @@ class ProgressLine(c: Context) : View(c) {
         shown = 0f
     }
 
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        anim?.cancel(); animate().cancel()
+    }
+
     override fun onDraw(c: Canvas) {
         c.drawRect(0f, 0f, width * shown, height.toFloat(), paint)
     }
@@ -333,12 +450,21 @@ class IosSwitch(c: Context) : View(c) {
         return super.onTouchEvent(e)
     }
 
+    private var pressAnim: ValueAnimator? = null
+
     private fun animPress(to: Float) {
+        pressAnim?.cancel()
         val va = ValueAnimator.ofFloat(press, to)
         va.duration = 160
         va.interpolator = Motion.standard
         va.addUpdateListener { press = it.animatedValue as Float; invalidate() }
+        pressAnim = va
         va.start()
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        anim?.cancel(); pressAnim?.cancel()
     }
 
     fun set(v: Boolean, animate: Boolean) {

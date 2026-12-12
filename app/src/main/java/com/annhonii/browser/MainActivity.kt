@@ -585,26 +585,32 @@ open class MainActivity : Activity(), TabGrid.Host {
         tabCount.text = n.toString()
         if (!scrubbing) chipFirst = (curIdx - show / 2).coerceIn(0, n - show)
         shownChips = show
+        val capW = 4 * chipW + dp(8)
         val lp = capsule.layoutParams
-        lp.width = 4 * chipW + dp(8)
-        capsule.layoutParams = lp
-        numRow.removeAllViews()
+        if (lp.width != capW) { lp.width = capW; capsule.layoutParams = lp }
+        // reuse the chip views: scrubbing and tab switches only change text / colour, never rebuild the row
+        while (numRow.childCount > show) numRow.removeViewAt(numRow.childCount - 1)
+        while (numRow.childCount < show) {
+            numRow.addView(TextView(this).apply {
+                textSize = 15f
+                gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(dp(56), dp(40)).apply { marginStart = dp(2); marginEnd = dp(2) })
+        }
         for (k in 0 until show) {
             val i = chipFirst + k
             if (i !in tabs.indices) break
             val active = i == curIdx
             val gc = tabs[i].group?.color
-            val tv = TextView(this).apply {
-                text = (i + 1).toString()
-                textSize = 15f
-                typeface = if (active) Ds.semibold else Ds.regular
-                gravity = Gravity.CENTER
-                setTextColor(if (active) 0xFF1F1F1F.toInt() else Ds.onSurfaceVariant)
-                if (gc != null) background = rr(0, dpf(16f), gc, dp(if (active) 2 else 1))
+            val tv = numRow.getChildAt(k) as TextView
+            val label = (i + 1).toString()
+            if (tv.text.toString() != label) tv.text = label
+            tv.typeface = if (active) Ds.semibold else Ds.regular
+            tv.setTextColor(if (active) 0xFF1F1F1F.toInt() else Ds.onSurfaceVariant)
+            val key = if (gc != null) gc * 2 + (if (active) 1 else 0) else 0
+            if (tv.tag != key) {
+                tv.tag = key
+                tv.background = if (gc != null) rr(0, dpf(16f), gc, dp(if (active) 2 else 1)) else null
             }
-            numRow.addView(tv, LinearLayout.LayoutParams(dp(56), dp(40)).apply {
-                marginStart = dp(2); marginEnd = dp(2)
-            })
         }
         if (!scrubbing) {
             val x = dp(4) + (curIdx - chipFirst) * chipW + dp(2)
@@ -632,7 +638,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         webHost.animate().cancel()
         webHost.translationX = dir * dp(40)
         webHost.alpha = 0.3f
-        webHost.animate().translationX(0f).alpha(1f).setDuration(320).setInterpolator(Motion.spring).start()
+        webHost.animate().translationX(0f).alpha(1f).setDuration(320).setInterpolator(Motion.spring).withLayer().start()
     }
 
     // ---------- tabs ----------
@@ -811,7 +817,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         webHost.scaleX = 0.9f
         webHost.scaleY = 0.9f
         webHost.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(380)
-            .setInterpolator(Motion.emphasizedDecel).start()
+            .setInterpolator(Motion.emphasizedDecel).withLayer().start()
     }
 
     /** Removes tab i from the model. Returns true when that emptied the list and a fresh tab was made. */
@@ -844,14 +850,14 @@ open class MainActivity : Activity(), TabGrid.Host {
         val i = curIdx
         webHost.animate().cancel()
         webHost.animate().alpha(0f).scaleX(0.85f).scaleY(0.85f).setDuration(200)
-            .setInterpolator(Motion.emphasizedAccel).withEndAction {
+            .setInterpolator(Motion.emphasizedAccel).withLayer().withEndAction {
                 removeTab(i)
                 selectTab(curIdx, false)
                 updateTabCount(true)
                 webHost.scaleX = 1f
                 webHost.scaleY = 1f
                 webHost.alpha = 0f
-                webHost.animate().alpha(1f).setDuration(200).start()
+                webHost.animate().alpha(1f).setDuration(200).withLayer().start()
             }.start()
     }
 
@@ -1123,11 +1129,11 @@ open class MainActivity : Activity(), TabGrid.Host {
         tabsPill.animate().translationX(0f).setDuration(380).setInterpolator(Motion.spring).start()
         if (commit) {
             val target = swipeTarget
-            webHost.animate().translationX(s * (w + gap)).setDuration(260).setInterpolator(Motion.emphasizedDecel).start()
+            webHost.animate().translationX(s * (w + gap)).setDuration(260).setInterpolator(Motion.emphasizedDecel).withLayer().start()
             peekHost.animate().translationX(0f).setDuration(260).setInterpolator(Motion.emphasizedDecel)
                 .withEndAction { completeSwipe(target) }.start()
         } else {
-            webHost.animate().translationX(0f).setDuration(420).setInterpolator(Motion.spring).start()
+            webHost.animate().translationX(0f).setDuration(420).setInterpolator(Motion.spring).withLayer().start()
             if (ok) {
                 peekHost.animate().translationX(-s * (w + gap)).setDuration(260)
                     .setInterpolator(Motion.emphasizedAccel).withEndAction {

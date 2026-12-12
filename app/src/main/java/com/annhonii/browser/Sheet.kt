@@ -29,6 +29,7 @@ class Sheet(private val a: Activity, private val layer: FrameLayout) {
 
     val isShowing: Boolean get() = panel != null
 
+    private var settle = Phys { }
     @SuppressLint("ClickableViewAccessibility")
     fun show(content: View, onDismiss: (() -> Unit)? = null) {
         if (panel != null) dismiss(false)
@@ -52,6 +53,7 @@ class Sheet(private val a: Activity, private val layer: FrameLayout) {
             FrameLayout.LayoutParams(a.dp(32), a.dp(4), Gravity.CENTER)
         )
         var startY = 0f
+        settle = Phys { y -> p.translationY = y; s.alpha = 0.3f * (1f - (y / (p.height + 1f)).coerceIn(0f, 1f)) }
         var vt: VelocityTracker? = null
         handle.setOnTouchListener { _, e ->
             when (e.actionMasked) {
@@ -59,6 +61,7 @@ class Sheet(private val a: Activity, private val layer: FrameLayout) {
                     startY = e.rawY
                     vt = VelocityTracker.obtain().also { it.addMovement(e) }
                     p.animate().cancel()
+                    settle.cancel()
                 }
                 MotionEvent.ACTION_MOVE -> {
                     vt?.addMovement(e)
@@ -74,8 +77,8 @@ class Sheet(private val a: Activity, private val layer: FrameLayout) {
                     if (e.actionMasked == MotionEvent.ACTION_UP && (p.translationY > p.height * 0.3f || vy > 1200f)) {
                         dismiss()
                     } else {
-                        p.animate().translationY(0f).setDuration(380).setInterpolator(Motion.spring).start()
-                        s.animate().alpha(0.3f).setDuration(200).start()
+                        // spring back carrying the finger's velocity; the scrim follows the panel
+                        settle.spring(p.translationY, 0f, vy, 0.82f, 20f, 0.4f, a)
                     }
                 }
             }
@@ -97,8 +100,13 @@ class Sheet(private val a: Activity, private val layer: FrameLayout) {
         )
         layer.visibility = View.VISIBLE
         p.translationY = screenH.toFloat()
-        p.animate().translationY(0f).setDuration(380).setInterpolator(Motion.emphasizedDecel).start()
-        s.animate().alpha(0.3f).setDuration(300).start()
+        // start after the first (heavy) layout pass so the slide never skips its beginning
+        p.afterFirstDraw {
+            if (panel === p) {
+                p.animate().translationY(0f).setDuration(380).setInterpolator(Motion.emphasizedDecel).withLayer().start()
+                s.animate().alpha(0.3f).setDuration(300).start()
+            }
+        }
         scrim = s
         panel = p
     }
@@ -121,8 +129,9 @@ class Sheet(private val a: Activity, private val layer: FrameLayout) {
             c?.invoke()
             return
         }
+        settle.cancel()
         p.animate().translationY(p.height.toFloat() + a.dp(24)).setDuration(240)
-            .setInterpolator(Motion.emphasizedAccel)
+            .setInterpolator(Motion.emphasizedAccel).withLayer()
             .withEndAction {
                 layer.removeView(p)
                 if (layer.childCount == 0) layer.visibility = View.GONE
