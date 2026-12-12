@@ -305,24 +305,27 @@ open class MainActivity : Activity(), TabGrid.Host {
         mainUi.addView(pageArea, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
         // ---- bottom: numbered tab chips (active one highlighted; hold + slide to switch)
-        val bottom = FrameLayout(this).apply { clipChildren = false; setBackgroundColor(Ds.surfaceContainer) }
+        val bottom = FrameLayout(this).apply { clipChildren = false; setBackgroundColor(Ds.surface) }
         tabsPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        capsule = FrameLayout(this).apply { background = rr(Ds.surfaceContainerHighest, dpf(100f)) }
+        capsule = FrameLayout(this).apply {
+            background = rr(Ds.surfaceContainerHigh, dpf(100f))
+            elevation = dpf(6f)
+        }
         thumb = View(this).apply {
             background = rr(Color.WHITE, dpf(100f))
             elevation = dpf(2f)
         }
-        capsule.addView(thumb, FP(dp(60), dp(40), Gravity.START or Gravity.CENTER_VERTICAL))
+        capsule.addView(thumb, FP(dp(56), dp(40), Gravity.START or Gravity.CENTER_VERTICAL))
         numRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), 0, dp(4), 0)
         }
         capsule.addView(numRow, FP(MATCH, MATCH))
-        tabsPill.addView(capsule, LinearLayout.LayoutParams(dp(48), dp(48)))
+        tabsPill.addView(capsule, LinearLayout.LayoutParams(dp(48), dp(56)))
         bottom.addView(tabsPill, FP(MATCH, MATCH))
         // tab manager button, far right
         val mgr = FrameLayout(this).apply {
@@ -330,6 +333,7 @@ open class MainActivity : Activity(), TabGrid.Host {
             pressable(0.88f)
         }
         mgr.background = rippled(this, Ds.primaryContainer, radii(dpf(100f)), Ds.onPrimaryContainer)
+        mgr.elevation = dpf(6f)
         tabCount = TextView(this).apply {
             textSize = 12f
             typeface = Ds.semibold
@@ -337,9 +341,9 @@ open class MainActivity : Activity(), TabGrid.Host {
             setTextColor(Ds.onPrimaryContainer)
             background = rr(0, dpf(5f), Ds.onPrimaryContainer, dp(2))
         }
-        mgr.addView(tabCount, FP(dp(24), dp(20), Gravity.CENTER))
-        bottom.addView(mgr, FP(dp(48), dp(48), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(16) })
-        mainUi.addView(bottom, LinearLayout.LayoutParams(MATCH, dp(76)))
+        mgr.addView(tabCount, FP(dp(26), dp(22), Gravity.CENTER))
+        tabsPill.addView(mgr, LinearLayout.LayoutParams(dp(56), dp(56)).apply { marginStart = dp(12) })
+        mainUi.addView(bottom, LinearLayout.LayoutParams(MATCH, dp(88)))
         setupPill()
         root.addView(mainUi, FP(MATCH, MATCH))
 
@@ -358,7 +362,7 @@ open class MainActivity : Activity(), TabGrid.Host {
             visibility = View.GONE
         }
         root.addView(snackView, FP(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = dp(92); marginStart = dp(16); marginEnd = dp(16)
+            bottomMargin = dp(100); marginStart = dp(16); marginEnd = dp(16)
         })
         offerText = TextView(this).apply {
             textSize = 14f
@@ -392,7 +396,7 @@ open class MainActivity : Activity(), TabGrid.Host {
             addView(offerX, LinearLayout.LayoutParams(dp(32), dp(32)))
         }
         root.addView(offerBar, FP(MATCH, WRAP, Gravity.BOTTOM).apply {
-            bottomMargin = dp(146); marginStart = dp(16); marginEnd = dp(16)
+            bottomMargin = dp(154); marginStart = dp(16); marginEnd = dp(16)
         })
         fullscreen = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -521,7 +525,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         }.start()
     }
 
-    private val chipW get() = dp(64)
+    private val chipW get() = dp(60)
 
     private fun refreshPill() = refreshChips(false)
 
@@ -552,7 +556,7 @@ open class MainActivity : Activity(), TabGrid.Host {
                 setTextColor(if (active) 0xFF1F1F1F.toInt() else Ds.onSurfaceVariant)
                 if (gc != null) background = rr(0, dpf(16f), gc, dp(if (active) 2 else 1))
             }
-            numRow.addView(tv, LinearLayout.LayoutParams(dp(60), dp(40)).apply {
+            numRow.addView(tv, LinearLayout.LayoutParams(dp(56), dp(40)).apply {
                 marginStart = dp(2); marginEnd = dp(2)
             })
         }
@@ -993,7 +997,7 @@ open class MainActivity : Activity(), TabGrid.Host {
                     if (scrubbing) {
                         val lo = dp(6).toFloat()
                         val hi = (dp(4) + (shownChips - 1) * chipW + dp(2)).toFloat()
-                        thumb.translationX = (e.x - capsule.left - dp(30)).coerceIn(lo, hi)
+                        thumb.translationX = (e.x - capsule.left - dp(28)).coerceIn(lo, hi)
                         val k = chipAt(e.x, true)
                         if (k >= 0) {
                             val i = chipFirst + k
