@@ -127,7 +127,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
 
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         title.apply {
-            textSize = 22f
+            textSize = 28f
             setTextColor(Ds.label)
             gravity = Gravity.CENTER_VERTICAL
             setSingleLine()
@@ -148,22 +148,22 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         menuBtn.pressable(0.88f)
         segment.apply {
             orientation = LinearLayout.HORIZONTAL
-            background = rr(Ds.fill2, a.dpf(9f))
-            setPadding(a.dp(2), a.dp(2), a.dp(2), a.dp(2))
+            background = rr(0, a.dpf(100f), Ds.outline, a.dp(1))
+            setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(4))
         }
         for (inc in booleanArrayOf(false, true)) {
             val sel = host.gridIncognito == inc
             segment.addView(TextView(a).apply {
                 text = if (inc) "Incognito" else "Normal"
-                textSize = 13f
-                typeface = if (sel) Ds.semibold else Ds.regular
+                textSize = 14f
+                typeface = Ds.semibold
                 gravity = Gravity.CENTER
-                setTextColor(if (sel) Ds.label else Ds.label2)
-                if (sel) background = rr(if (Ds.dark) 0xFF636366.toInt() else Ds.bg, a.dpf(7f))
+                setTextColor(if (sel) Ds.onSecondaryContainer else Ds.onSurfaceVariant)
+                background = rippled(a, if (sel) Ds.secondaryContainer else 0, radii(a.dpf(100f)))
                 setOnClickListener { if (!sel) host.gridSwitchMode(inc) }
             }, LinearLayout.LayoutParams(0, MATCH, 1f))
         }
-        col.addView(segment, LinearLayout.LayoutParams(MATCH, a.dp(36)).apply {
+        col.addView(segment, LinearLayout.LayoutParams(MATCH, a.dp(48)).apply {
             topMargin = a.dp(8); marginStart = a.dp(48); marginEnd = a.dp(48)
         })
         col.addView(headerRow, LinearLayout.LayoutParams(MATCH, a.dp(64)))
@@ -176,15 +176,15 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(a.dp(20), 0, a.dp(24), 0)
-            background = rr(Ds.fill, a.dpf(Ds.R_CARD))
-            elevation = a.dpf(3f)
-            addView(a.icon(R.drawable.ic_add, Ds.tint), LinearLayout.LayoutParams(a.dp(24), a.dp(24)))
+            background = rippled(a, Ds.primaryContainer, radii(a.dpf(20f)), Ds.onPrimaryContainer)
+            elevation = a.dpf(6f)
+            addView(a.icon(R.drawable.ic_add, Ds.onPrimaryContainer), LinearLayout.LayoutParams(a.dp(24), a.dp(24)))
             addView(TextView(a).apply {
                 text = "New tab"
                 textSize = 16f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Ds.tint)
-                setPadding(a.dp(10), 0, 0, 0)
+                typeface = Ds.semibold
+                setTextColor(Ds.onPrimaryContainer)
+                setPadding(a.dp(12), 0, 0, 0)
             })
             setOnClickListener { newTab() }
             pressable(0.94f)
@@ -392,7 +392,8 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
                 head.addView(dotV, LinearLayout.LayoutParams(a.dp(12), a.dp(12)).apply { marginStart = a.dp(10) })
             }
             titleTv.apply {
-                textSize = 13f
+                textSize = 14f
+                typeface = Ds.semibold
                 setTextColor(Ds.label)
                 setSingleLine()
                 ellipsize = TextUtils.TruncateAt.END
@@ -409,7 +410,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
             addView(head, LinearLayout.LayoutParams(MATCH, a.dp(40)))
 
             thumbBox.setBackgroundColor(if (group != null) Ds.grouped else Ds.bg)
-            thumbBox.clipRound(a.dpf(10f))
+            thumbBox.clipRound(a.dpf(20f))
             if (group != null) {
                 thumbBox.addView(mosaic, FLP(MATCH, MATCH))
             } else {
@@ -848,7 +849,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
                     .setInterpolator(Motion.emphasizedDecel).start()
             }
         }
-        flyHero(from, to, 0f, a.dpf(10f), 360, Motion.emphasizedDecel) {
+        flyHero(from, to, 0f, a.dpf(20f), 360, Motion.emphasizedDecel) {
             val c = cards[cur]
             c.alpha = 1f
             hero.visibility = GONE
@@ -872,7 +873,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         hero.setBitmap(tab.thumb)
         hero.alpha = 1f
         hero.visibility = VISIBLE
-        hero.place(from, a.dpf(10f))
+        hero.place(from, a.dpf(20f))
         card.alpha = 0f
         cards.forEach { c ->
             if (c !== card) {
@@ -882,7 +883,7 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         }
         headerRow.animate().alpha(0f).setStartDelay(0).setDuration(160).start()
         fab.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setStartDelay(0).setDuration(180).start()
-        flyHero(from, to, a.dpf(10f), 0f, 340, Motion.emphasizedDecel) {
+        flyHero(from, to, a.dpf(20f), 0f, 340, Motion.emphasizedDecel) {
             // The backdrop stayed opaque during the flight so the page underneath is never glimpsed
             // half-loaded; now hero and backdrop dissolve together into the real page.
             var done = false

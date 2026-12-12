@@ -48,8 +48,8 @@ class Sheet(private val a: Activity, private val layer: FrameLayout) {
 
         val handle = FrameLayout(a)
         handle.addView(
-            View(a).apply { background = rr(Ds.label3, a.dpf(2.5f)) },
-            FrameLayout.LayoutParams(a.dp(36), a.dp(5), Gravity.CENTER)
+            View(a).apply { background = rr(Ds.outline, a.dpf(2f)) },
+            FrameLayout.LayoutParams(a.dp(32), a.dp(4), Gravity.CENTER)
         )
         var startY = 0f
         var vt: VelocityTracker? = null

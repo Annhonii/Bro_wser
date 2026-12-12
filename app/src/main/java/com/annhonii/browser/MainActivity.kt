@@ -175,10 +175,10 @@ open class MainActivity : Activity(), TabGrid.Host {
     }
 
     private fun setPillStroke(focused: Boolean) {
-        urlPill.background = rr(Ds.fill, dpf(Ds.R_FIELD))
+        urlPill.background = if (focused) rr(Ds.fill, dpf(Ds.R_FIELD), Ds.primary, dp(2)) else rr(Ds.fill, dpf(Ds.R_FIELD))
         cancelBtn.visibility = if (focused) View.VISIBLE else View.GONE
         menuBtn.visibility = if (focused) View.GONE else View.VISIBLE
-        urlBar.gravity = if (focused) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.CENTER
+        urlBar.gravity = Gravity.START or Gravity.CENTER_VERTICAL
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -196,7 +196,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(8), dp(8), dp(8))
+            setPadding(dp(12), dp(8), dp(4), dp(8))
         }
         urlPill = FrameLayout(this)
         urlPill.clipRound(dpf(Ds.R_FIELD))
@@ -209,8 +209,8 @@ open class MainActivity : Activity(), TabGrid.Host {
             pressable(0.9f)
         }
         siteBtn.addView(icon(if (incognito) R.drawable.ic_incognito else R.drawable.ic_tune,
-            if (incognito) Ds.tint else Ds.label2), FP(dp(18), dp(18), Gravity.CENTER))
-        pillRow.addView(siteBtn, LinearLayout.LayoutParams(dp(38), dp(40)))
+            if (incognito) Ds.primary else Ds.onSurfaceVariant), FP(dp(20), dp(20), Gravity.CENTER))
+        pillRow.addView(siteBtn, LinearLayout.LayoutParams(dp(48), dp(48)))
 
         urlBar = EditText(this).apply {
             background = null
@@ -230,26 +230,28 @@ open class MainActivity : Activity(), TabGrid.Host {
         actionBtn = ImageView(this).apply {
             setColorFilter(Ds.label2)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(11), dp(11), dp(11), dp(11))
+            setPadding(dp(14), dp(14), dp(14), dp(14))
             setOnClickListener { onActionBtn() }
             pressable(0.85f)
         }
-        pillRow.addView(actionBtn, LinearLayout.LayoutParams(dp(38), dp(40)))
-        urlPill.addView(pillRow, FP(MATCH, dp(40)))
-        top.addView(urlPill, LinearLayout.LayoutParams(0, dp(40), 1f))
+        pillRow.addView(actionBtn, LinearLayout.LayoutParams(dp(48), dp(48)))
+        urlPill.addView(pillRow, FP(MATCH, dp(48)))
+        top.addView(urlPill, LinearLayout.LayoutParams(0, dp(48), 1f))
 
         menuBtn = FrameLayout(this).apply {
             setOnClickListener { panels.menu() }
             pressable(0.88f)
         }
-        (menuBtn as FrameLayout).addView(icon(R.drawable.ic_more, Ds.tint), FP(dp(26), dp(26), Gravity.CENTER))
-        top.addView(menuBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
+        menuBtn.background = rippled(this, 0, radii(dpf(100f)))
+        (menuBtn as FrameLayout).addView(icon(R.drawable.ic_more, Ds.onSurfaceVariant), FP(dp(24), dp(24), Gravity.CENTER))
+        top.addView(menuBtn, LinearLayout.LayoutParams(dp(48), dp(48)))
         cancelBtn = TextView(this).apply {
             text = "Cancel"
-            textSize = 17f
-            setTextColor(Ds.tint)
+            textSize = 15f
+            setTextColor(Ds.primary)
+            typeface = Ds.semibold
             gravity = Gravity.CENTER
-            setPadding(dp(10), 0, dp(6), 0)
+            setPadding(dp(12), 0, dp(12), 0)
             visibility = View.GONE
             setOnClickListener {
                 urlBar.clearFocus(); hideKeyboard(); curTab()?.web?.requestFocus()
@@ -262,8 +264,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         progress = ProgressLine(this)
         val topWrap = FrameLayout(this).apply { setBackgroundColor(Ds.bg) }
         topWrap.addView(top, FP(MATCH, WRAP))
-        topWrap.addView(View(this).apply { setBackgroundColor(Ds.sep) }, FP(MATCH, 1, Gravity.BOTTOM))
-        topWrap.addView(progress, FP(MATCH, dp(2), Gravity.BOTTOM))
+        topWrap.addView(progress, FP(MATCH, dp(3), Gravity.BOTTOM))
         mainUi.addView(topWrap, LinearLayout.LayoutParams(MATCH, WRAP))
 
         urlBar.setOnEditorActionListener { _, id, ev ->
@@ -304,38 +305,38 @@ open class MainActivity : Activity(), TabGrid.Host {
         mainUi.addView(pageArea, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
         // ---- bottom: numbered tab chips (active one highlighted; hold + slide to switch)
-        val bottom = FrameLayout(this).apply { clipChildren = false; setBackgroundColor(Ds.bg) }
-        bottom.addView(View(this).apply { setBackgroundColor(Ds.sep) }, FP(MATCH, 1, Gravity.TOP))
+        val bottom = FrameLayout(this).apply { clipChildren = false; setBackgroundColor(Ds.surfaceContainer) }
         tabsPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        capsule = FrameLayout(this).apply { background = rr(Ds.fill, dpf(20f)) }
-        thumb = View(this).apply { background = rr(Ds.tint, dpf(16f)) }
-        capsule.addView(thumb, FP(dp(36), dp(32), Gravity.START or Gravity.CENTER_VERTICAL))
+        capsule = FrameLayout(this)
+        thumb = View(this).apply { background = rr(Ds.secondaryContainer, dpf(16f)) }
+        capsule.addView(thumb, FP(dp(52), dp(32), Gravity.START or Gravity.CENTER_VERTICAL))
         numRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), 0, dp(4), 0)
         }
         capsule.addView(numRow, FP(MATCH, MATCH))
-        tabsPill.addView(capsule, LinearLayout.LayoutParams(dp(48), dp(40)))
+        tabsPill.addView(capsule, LinearLayout.LayoutParams(dp(48), dp(48)))
         bottom.addView(tabsPill, FP(MATCH, MATCH))
         // tab manager button, far right
         val mgr = FrameLayout(this).apply {
             setOnClickListener { showTabs() }
             pressable(0.88f)
         }
+        mgr.background = rippled(this, Ds.primaryContainer, radii(dpf(100f)), Ds.onPrimaryContainer)
         tabCount = TextView(this).apply {
             textSize = 12f
             typeface = Ds.semibold
             gravity = Gravity.CENTER
-            setTextColor(Ds.label)
-            background = rr(0, dpf(5f), Ds.label, dp(2))
+            setTextColor(Ds.onPrimaryContainer)
+            background = rr(0, dpf(5f), Ds.onPrimaryContainer, dp(2))
         }
         mgr.addView(tabCount, FP(dp(24), dp(20), Gravity.CENTER))
-        bottom.addView(mgr, FP(dp(48), dp(48), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(10) })
-        mainUi.addView(bottom, LinearLayout.LayoutParams(MATCH, dp(54)))
+        bottom.addView(mgr, FP(dp(48), dp(48), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(16) })
+        mainUi.addView(bottom, LinearLayout.LayoutParams(MATCH, dp(76)))
         setupPill()
         root.addView(mainUi, FP(MATCH, MATCH))
 
@@ -348,13 +349,13 @@ open class MainActivity : Activity(), TabGrid.Host {
         snackView = TextView(this).apply {
             textSize = 15f
             setTextColor(Ds.toastText)
-            background = rr(Ds.toastBg, dpf(Ds.R_CARD))
+            background = rr(Ds.toastBg, dpf(16f))
             setPadding(dp(16), dp(12), dp(16), dp(12))
             elevation = dpf(4f)
             visibility = View.GONE
         }
         root.addView(snackView, FP(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = dp(70); marginStart = dp(16); marginEnd = dp(16)
+            bottomMargin = dp(92); marginStart = dp(16); marginEnd = dp(16)
         })
         offerText = TextView(this).apply {
             textSize = 14f
@@ -377,7 +378,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         offerBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rr(Ds.cell, dpf(Ds.R_CARD), Ds.sep, 1)
+            background = rr(Ds.surfaceContainerHigh, dpf(20f))
             setPadding(dp(14), dp(4), dp(6), dp(4))
             elevation = dpf(4f)
             visibility = View.GONE
@@ -388,7 +389,7 @@ open class MainActivity : Activity(), TabGrid.Host {
             addView(offerX, LinearLayout.LayoutParams(dp(32), dp(32)))
         }
         root.addView(offerBar, FP(MATCH, WRAP, Gravity.BOTTOM).apply {
-            bottomMargin = dp(120); marginStart = dp(16); marginEnd = dp(16)
+            bottomMargin = dp(146); marginStart = dp(16); marginEnd = dp(16)
         })
         fullscreen = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -517,7 +518,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         }.start()
     }
 
-    private val chipW get() = dp(40)
+    private val chipW get() = dp(56)
 
     private fun refreshPill() = refreshChips(false)
 
@@ -545,10 +546,10 @@ open class MainActivity : Activity(), TabGrid.Host {
                 textSize = 15f
                 typeface = if (active) Ds.semibold else Ds.regular
                 gravity = Gravity.CENTER
-                setTextColor(if (active) Ds.onTint else Ds.label2)
+                setTextColor(if (active) Ds.onSecondaryContainer else Ds.onSurfaceVariant)
                 if (gc != null) background = rr(0, dpf(16f), gc, dp(if (active) 2 else 1))
             }
-            numRow.addView(tv, LinearLayout.LayoutParams(dp(36), dp(32)).apply {
+            numRow.addView(tv, LinearLayout.LayoutParams(dp(52), dp(32)).apply {
                 marginStart = dp(2); marginEnd = dp(2)
             })
         }
@@ -989,7 +990,7 @@ open class MainActivity : Activity(), TabGrid.Host {
                     if (scrubbing) {
                         val lo = dp(6).toFloat()
                         val hi = (dp(4) + (shownChips - 1) * chipW + dp(2)).toFloat()
-                        thumb.translationX = (e.x - capsule.left - dp(18)).coerceIn(lo, hi)
+                        thumb.translationX = (e.x - capsule.left - dp(26)).coerceIn(lo, hi)
                         val k = chipAt(e.x, true)
                         if (k >= 0) {
                             val i = chipFirst + k

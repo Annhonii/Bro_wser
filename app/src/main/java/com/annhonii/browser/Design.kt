@@ -12,8 +12,8 @@ import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.graphics.drawable.GradientDrawable
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
@@ -27,21 +27,36 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** Design system: iOS-style flat colour roles (no blur, no gradients), type, radii and spring motion. */
+/**
+ * Material 3 (Expressive) design system for a Pixel look: tonal surfaces, Monet colours on Android 12+,
+ * full-round buttons and big shapes. Old iOS-style aliases (label, fill, tint ...) map onto the M3 roles.
+ */
 object Ds {
     var dark = false
-    var bg = 0; var grouped = 0; var cell = 0
-    var fill = 0; var fill2 = 0
-    var label = 0; var label2 = 0; var label3 = 0
-    var sep = 0; var tint = 0; var onTint = 0xFFFFFFFF.toInt()
-    var green = 0; var red = 0; var error = 0
+    // ---- M3 roles ----
+    var primary = 0; var onPrimary = 0; var primaryContainer = 0; var onPrimaryContainer = 0
+    var secondaryContainer = 0; var onSecondaryContainer = 0
+    var tertiary = 0; var tertiaryContainer = 0; var onTertiaryContainer = 0
+    var surface = 0; var surfaceContainerLow = 0; var surfaceContainer = 0
+    var surfaceContainerHigh = 0; var surfaceContainerHighest = 0
+    var onSurface = 0; var onSurfaceVariant = 0
+    var outline = 0; var outlineVariant = 0
+    var error = 0; var errorContainer = 0
+    var inverseSurface = 0; var inverseOnSurface = 0
+
+    // ---- aliases used across the app ----
+    var bg = 0; var grouped = 0; var cell = 0; var fill = 0; var fill2 = 0
+    var label = 0; var label2 = 0; var label3 = 0; var sep = 0
+    var tint = 0; var onTint = 0; var green = 0; var red = 0
     var toastBg = 0; var toastText = 0
 
-    // radii (dp)
-    const val R_FIELD = 10f
-    const val R_CARD = 12f
-    const val R_BUTTON = 12f
-    const val R_SHEET = 14f
+    // ---- shapes (dp) ----
+    const val R_FIELD = 28f      // search bar / inputs: full round
+    const val R_CARD = 20f
+    const val R_BUTTON = 100f    // full round
+    const val R_SHEET = 28f
+    const val R_LIST_OUT = 22f   // outer corners of a grouped list
+    const val R_LIST_IN = 5f     // inner corners
 
     val semibold: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     val regular: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
@@ -49,24 +64,100 @@ object Ds {
     fun init(ctx: Context, incognito: Boolean = false) {
         dark = incognito || (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
+        if (incognito) incognitoPalette()
+        else if (Build.VERSION.SDK_INT >= 31) monet(ctx) else fallback()
+        errorContainer = if (dark) mix(error, surface, 0.78f) else mix(error, surface, 0.86f)
+        bg = surface; grouped = surfaceContainerLow; cell = surfaceContainer
+        fill = surfaceContainerHigh; fill2 = surfaceContainerHighest
+        label = onSurface; label2 = onSurfaceVariant; label3 = outline; sep = outlineVariant
+        tint = primary; onTint = onPrimary
+        green = if (dark) 0xFF81C995.toInt() else 0xFF1E8E3E.toInt(); red = error
+        toastBg = inverseSurface; toastText = inverseOnSurface
+    }
+
+    private fun incognitoPalette() {
+        primary = 0xFFD0BCFF.toInt(); onPrimary = 0xFF381E72.toInt()
+        primaryContainer = 0xFF4F378B.toInt(); onPrimaryContainer = 0xFFEADDFF.toInt()
+        secondaryContainer = 0xFF4A4458.toInt(); onSecondaryContainer = 0xFFE8DEF8.toInt()
+        tertiary = 0xFFEFB8C8.toInt(); tertiaryContainer = 0xFF633B48.toInt(); onTertiaryContainer = 0xFFFFD8E4.toInt()
+        surface = 0xFF141218.toInt(); surfaceContainerLow = 0xFF1D1B20.toInt()
+        surfaceContainer = 0xFF211F26.toInt(); surfaceContainerHigh = 0xFF2B2930.toInt()
+        surfaceContainerHighest = 0xFF36343B.toInt()
+        onSurface = 0xFFE6E0E9.toInt(); onSurfaceVariant = 0xFFCAC4D0.toInt()
+        outline = 0xFF938F99.toInt(); outlineVariant = 0xFF49454F.toInt()
+        inverseSurface = 0xFFE6E0E9.toInt(); inverseOnSurface = 0xFF322F35.toInt()
+        error = 0xFFF2B8B5.toInt()
+    }
+
+    @TargetApi(31)
+    private fun monet(c: Context) {
+        fun g(id: Int) = c.getColor(id)
+        val n1_10 = g(android.R.color.system_neutral1_10)
+        val n1_50 = g(android.R.color.system_neutral1_50)
+        val n1_100 = g(android.R.color.system_neutral1_100)
+        val n1_800 = g(android.R.color.system_neutral1_800)
+        val n1_900 = g(android.R.color.system_neutral1_900)
+        val n1_1000 = g(android.R.color.system_neutral1_1000)
         if (dark) {
-            bg = 0xFF000000.toInt(); grouped = 0xFF1C1C1E.toInt(); cell = 0xFF2C2C2E.toInt()
-            fill = 0xFF1C1C1E.toInt(); fill2 = 0xFF2C2C2E.toInt()
-            label = 0xFFFFFFFF.toInt(); label2 = 0xFF98989F.toInt(); label3 = 0xFF636366.toInt()
-            sep = 0xFF38383A.toInt()
-            tint = if (incognito) 0xFFBF5AF2.toInt() else 0xFF0A84FF.toInt()
-            green = 0xFF30D158.toInt(); red = 0xFFFF453A.toInt()
-            toastBg = 0xFF3A3A3C.toInt(); toastText = 0xFFFFFFFF.toInt()
+            primary = g(android.R.color.system_accent1_200); onPrimary = g(android.R.color.system_accent1_800)
+            primaryContainer = g(android.R.color.system_accent1_700); onPrimaryContainer = g(android.R.color.system_accent1_100)
+            secondaryContainer = g(android.R.color.system_accent2_700); onSecondaryContainer = g(android.R.color.system_accent2_100)
+            tertiary = g(android.R.color.system_accent3_200)
+            tertiaryContainer = g(android.R.color.system_accent3_700); onTertiaryContainer = g(android.R.color.system_accent3_100)
+            surface = mix(n1_900, n1_1000, 0.3f)
+            surfaceContainerLow = n1_900
+            surfaceContainer = mix(n1_900, n1_800, 0.25f)
+            surfaceContainerHigh = mix(n1_900, n1_800, 0.6f)
+            surfaceContainerHighest = n1_800
+            onSurface = n1_100; onSurfaceVariant = g(android.R.color.system_neutral2_200)
+            outline = g(android.R.color.system_neutral2_400); outlineVariant = g(android.R.color.system_neutral2_700)
+            inverseSurface = n1_100; inverseOnSurface = n1_800
+            error = 0xFFF2B8B5.toInt()
         } else {
-            bg = 0xFFFFFFFF.toInt(); grouped = 0xFFF2F2F7.toInt(); cell = 0xFFFFFFFF.toInt()
-            fill = 0xFFEFEFF1.toInt(); fill2 = 0xFFE3E3E8.toInt()
-            label = 0xFF000000.toInt(); label2 = 0xFF8A8A8E.toInt(); label3 = 0xFFC4C4C7.toInt()
-            sep = 0xFFD1D1D6.toInt()
-            tint = 0xFF007AFF.toInt()
-            green = 0xFF34C759.toInt(); red = 0xFFFF3B30.toInt()
-            toastBg = 0xFF2C2C2E.toInt(); toastText = 0xFFFFFFFF.toInt()
+            primary = g(android.R.color.system_accent1_600); onPrimary = g(android.R.color.system_accent1_0)
+            primaryContainer = g(android.R.color.system_accent1_100); onPrimaryContainer = g(android.R.color.system_accent1_900)
+            secondaryContainer = g(android.R.color.system_accent2_100); onSecondaryContainer = g(android.R.color.system_accent2_900)
+            tertiary = g(android.R.color.system_accent3_600)
+            tertiaryContainer = g(android.R.color.system_accent3_100); onTertiaryContainer = g(android.R.color.system_accent3_900)
+            surface = n1_10
+            surfaceContainerLow = n1_50
+            surfaceContainer = mix(n1_50, n1_100, 0.35f)
+            surfaceContainerHigh = mix(n1_50, n1_100, 0.7f)
+            surfaceContainerHighest = n1_100
+            onSurface = g(android.R.color.system_neutral1_900); onSurfaceVariant = g(android.R.color.system_neutral2_700)
+            outline = g(android.R.color.system_neutral2_500); outlineVariant = g(android.R.color.system_neutral2_200)
+            inverseSurface = n1_800; inverseOnSurface = n1_50
+            error = 0xFFB3261E.toInt()
         }
-        error = red
+    }
+
+    /** Google blue fallback for Android 11 and below. */
+    private fun fallback() {
+        if (dark) {
+            primary = 0xFFA8C7FA.toInt(); onPrimary = 0xFF062E6F.toInt()
+            primaryContainer = 0xFF0842A0.toInt(); onPrimaryContainer = 0xFFD3E3FD.toInt()
+            secondaryContainer = 0xFF004A77.toInt(); onSecondaryContainer = 0xFFC2E7FF.toInt()
+            tertiary = 0xFF6DD58C.toInt(); tertiaryContainer = 0xFF0F5223.toInt(); onTertiaryContainer = 0xFFC4EED0.toInt()
+            surface = 0xFF131314.toInt(); surfaceContainerLow = 0xFF1B1B1D.toInt()
+            surfaceContainer = 0xFF1E1F20.toInt(); surfaceContainerHigh = 0xFF282A2C.toInt()
+            surfaceContainerHighest = 0xFF333537.toInt()
+            onSurface = 0xFFE3E3E3.toInt(); onSurfaceVariant = 0xFFC4C7C5.toInt()
+            outline = 0xFF8E918F.toInt(); outlineVariant = 0xFF444746.toInt()
+            inverseSurface = 0xFFE3E3E3.toInt(); inverseOnSurface = 0xFF303030.toInt()
+            error = 0xFFF2B8B5.toInt()
+        } else {
+            primary = 0xFF0B57D0.toInt(); onPrimary = 0xFFFFFFFF.toInt()
+            primaryContainer = 0xFFD3E3FD.toInt(); onPrimaryContainer = 0xFF041E49.toInt()
+            secondaryContainer = 0xFFC2E7FF.toInt(); onSecondaryContainer = 0xFF001D35.toInt()
+            tertiary = 0xFF146C2E.toInt(); tertiaryContainer = 0xFFC4EED0.toInt(); onTertiaryContainer = 0xFF072711.toInt()
+            surface = 0xFFF8FAFD.toInt(); surfaceContainerLow = 0xFFF8FAFD.toInt()
+            surfaceContainer = 0xFFF0F4F9.toInt(); surfaceContainerHigh = 0xFFE9EEF6.toInt()
+            surfaceContainerHighest = 0xFFDDE3EA.toInt()
+            onSurface = 0xFF1F1F1F.toInt(); onSurfaceVariant = 0xFF444746.toInt()
+            outline = 0xFF747775.toInt(); outlineVariant = 0xFFC4C7C5.toInt()
+            inverseSurface = 0xFF303030.toInt(); inverseOnSurface = 0xFFF2F2F2.toInt()
+            error = 0xFFB3261E.toInt()
+        }
     }
 }
 
@@ -120,19 +211,32 @@ fun View.clipRound(r: Float) {
     clipToOutline = true
 }
 
-/** iOS press feedback: slight scale + dim on touch, spring back on release. Clicks still work. */
+/** Press feedback: a gentle scale that springs back (state-layer / ripple comes from the background). */
 @SuppressLint("ClickableViewAccessibility")
-fun View.pressable(to: Float = 0.96f, dim: Float = 0.7f) {
+fun View.pressable(to: Float = 0.96f, dim: Float = 1f) {
     setOnTouchListener { v, e ->
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN ->
-                v.animate().scaleX(to).scaleY(to).alpha(dim).setDuration(80).setInterpolator(Motion.standard).start()
+                v.animate().scaleX(to).scaleY(to).alpha(dim).setDuration(90).setInterpolator(Motion.standard).start()
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(320).setInterpolator(Motion.spring).start()
+                v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(360).setInterpolator(Motion.spring).start()
         }
         false
     }
 }
+
+/** Material ripple (12% on-surface) over [fill], clipped to the given corner radii. */
+fun rippled(ctx: Context, fill: Int, radii: FloatArray, rippleColor: Int = Ds.onSurface): android.graphics.drawable.Drawable {
+    fun shape(c: Int) = GradientDrawable().apply { setColor(c); cornerRadii = radii }
+    val rc = Color.argb(31, Color.red(rippleColor), Color.green(rippleColor), Color.blue(rippleColor))
+    return android.graphics.drawable.RippleDrawable(
+        android.content.res.ColorStateList.valueOf(rc),
+        if (Color.alpha(fill) == 0 && fill == 0) null else shape(fill),
+        shape(Color.WHITE)
+    )
+}
+
+fun radii(r: Float) = FloatArray(8) { r }
 
 fun Animator.onEnd(block: () -> Unit) {
     addListener(object : AnimatorListenerAdapter() {
@@ -204,18 +308,37 @@ class ProgressLine(c: Context) : View(c) {
     }
 }
 
-/** iOS switch: 51x31 green track, white thumb that stretches while pressed, spring motion. */
+/** Material 3 switch: 52x32 track, thumb grows when pressed / on and shows a check when on. */
 class IosSwitch(c: Context) : View(c) {
     var checked = false
         private set
     var onChange: ((Boolean) -> Unit)? = null
     private var t = 0f
+    private var press = 0f
     private var anim: ValueAnimator? = null
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    @Suppress("DEPRECATION")
+    private val check = c.resources.getDrawable(R.drawable.ic_check, null).mutate().apply { setTint(Ds.onPrimaryContainer) }
 
     init {
         isClickable = true
-        setOnClickListener { set(!checked, true); onChange?.invoke(checked) }
+        setOnClickListener { set(!checked, true); onChange?.invoke(checked); performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY) }
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> animPress(1f)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> animPress(0f)
+        }
+        return super.onTouchEvent(e)
+    }
+
+    private fun animPress(to: Float) {
+        val va = ValueAnimator.ofFloat(press, to)
+        va.duration = 160
+        va.interpolator = Motion.standard
+        va.addUpdateListener { press = it.animatedValue as Float; invalidate() }
+        va.start()
     }
 
     fun set(v: Boolean, animate: Boolean) {
@@ -224,28 +347,41 @@ class IosSwitch(c: Context) : View(c) {
         val to = if (v) 1f else 0f
         if (!animate) { t = to; invalidate(); return }
         val va = ValueAnimator.ofFloat(t, to)
-        va.duration = 380
+        va.duration = 420
         va.interpolator = Motion.spring
         va.addUpdateListener { t = it.animatedValue as Float; invalidate() }
         anim = va
         va.start()
     }
 
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(context.dp(51), context.dp(31))
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(context.dp(52), context.dp(32))
 
     override fun onDraw(cv: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
         val tt = t.coerceIn(0f, 1f)
         p.style = Paint.Style.FILL
-        p.color = mix(Ds.fill2, Ds.green, tt)
+        p.color = mix(Ds.surfaceContainerHighest, Ds.primary, tt)
         cv.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, p)
-        val m = context.dpf(2f)
-        val r = h / 2 - m
-        val cx = h / 2 + (w - h) * t
-        p.color = 0x26000000
-        cv.drawCircle(cx, h / 2 + context.dpf(1.2f), r + context.dpf(0.6f), p)
-        p.color = Color.WHITE
+        if (tt < 1f) {
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = context.dpf(2f)
+            p.color = Color.argb(((1f - tt) * 255).toInt(), Color.red(Ds.outline), Color.green(Ds.outline), Color.blue(Ds.outline))
+            val i = p.strokeWidth / 2
+            cv.drawRoundRect(i, i, w - i, h - i, h / 2, h / 2, p)
+        }
+        // thumb: 16dp off, 24dp on, 28dp pressed
+        val r = context.dpf(8f + 4f * tt + 2f * press)
+        val travel = w - h
+        val cx = h / 2 + travel * t
+        p.style = Paint.Style.FILL
+        p.color = mix(Ds.outline, Ds.onPrimary, tt)
         cv.drawCircle(cx, h / 2, r, p)
+        if (tt > 0.05f) {
+            val s = context.dp(16)
+            check.setBounds((cx - s / 2).toInt(), (h / 2 - s / 2).toInt(), (cx + s / 2).toInt(), (h / 2 + s / 2).toInt())
+            check.setAlpha((tt * 255).toInt())
+            check.draw(cv)
+        }
     }
 }
