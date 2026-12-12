@@ -124,8 +124,45 @@ open class MainActivity : Activity(), TabGrid.Host {
 
     internal val web: WebView get() = ensureWeb(tabs[curIdx])
 
+    internal fun engine(): Engines.Engine = Engines.get(prefs.getString("engine", "google"))
+
+    internal fun setEngine(id: String) {
+        prefs.edit().putString("engine", id).apply()
+        refreshSiteBtn()
+        val t = curTab()
+        if (t != null && (t.web?.url ?: t.url) == START_URL) t.web?.let { loadInto(it, START_URL) }
+    }
+
+    private var siteIcon: ImageView? = null
+    private var siteBadge: TextView? = null
+
+    /** On the home page the left button shows the search engine; on sites it opens site settings. */
+    internal fun refreshSiteBtn() {
+        val badge = siteBadge ?: return
+        val home = !incognito && (curTab()?.let { it.web?.url ?: it.url } ?: START_URL) == START_URL
+        if (home) {
+            val e = engine()
+            badge.text = e.letter
+            badge.background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(e.color)
+            }
+        }
+        badge.visibility = if (home) View.VISIBLE else View.GONE
+        siteIcon?.visibility = if (home) View.GONE else View.VISIBLE
+    }
+
+    /** Remembers the previous visit of a site, so site settings can show "last visited". */
+    private fun noteSiteVisit(host: String?) {
+        if (incognito || host == null) return
+        val now = System.currentTimeMillis()
+        val key = "visit|$host"
+        val cur = prefs.getLong("$key|cur", 0L)
+        if (cur == 0L || now - cur > 30 * 60 * 1000L) {
+            prefs.edit().putLong("$key|prev", cur).putLong("$key|cur", now).apply()
+        }
+    }
+
     companion object {
-        private const val SEARCH = "https://www.google.com/search?q="
         private const val REQ_FILE = 1
         private const val REQ_STORAGE = 2
         private const val REQ_NOTIF = 3
@@ -205,11 +242,19 @@ open class MainActivity : Activity(), TabGrid.Host {
             gravity = Gravity.CENTER_VERTICAL
         }
         val siteBtn = FrameLayout(this).apply {
-            setOnClickListener { panels.siteSettings() }
+            setOnClickListener {
+                if (siteBadge?.visibility == View.VISIBLE) panels.enginePicker() else panels.siteSettings()
+            }
             pressable(0.9f)
         }
-        siteBtn.addView(icon(if (incognito) R.drawable.ic_incognito else R.drawable.ic_tune,
-            if (incognito) Ds.primary else Ds.onSurfaceVariant), FP(dp(20), dp(20), Gravity.CENTER))
+        siteIcon = icon(if (incognito) R.drawable.ic_incognito else R.drawable.ic_tune,
+            if (incognito) Ds.primary else Ds.onSurfaceVariant)
+        siteBtn.addView(siteIcon, FP(dp(20), dp(20), Gravity.CENTER))
+        siteBadge = TextView(this).apply {
+            gravity = Gravity.CENTER; textSize = 13f; setTextColor(0xFFFFFFFF.toInt())
+            typeface = android.graphics.Typeface.DEFAULT_BOLD; visibility = View.GONE
+        }
+        siteBtn.addView(siteBadge, FP(dp(24), dp(24), Gravity.CENTER))
         pillRow.addView(siteBtn, LinearLayout.LayoutParams(dp(48), dp(48)))
 
         urlBar = EditText(this).apply {
@@ -470,6 +515,7 @@ open class MainActivity : Activity(), TabGrid.Host {
     private fun recordVisit(view: WebView, url: String) {
         if (incognito || !url.startsWith("http")) return
         history?.add(url, view.title)
+        noteSiteVisit(Uri.parse(url).host)
     }
 
     internal fun snack(msg: String) {
@@ -716,7 +762,7 @@ open class MainActivity : Activity(), TabGrid.Host {
     }
 
     private fun loadInto(w: WebView, url: String) {
-        if (url == START_URL) w.loadDataWithBaseURL(START_URL, StartPage.html(incognito), "text/html", "utf-8", START_URL)
+        if (url == START_URL) w.loadDataWithBaseURL(START_URL, StartPage.html(incognito, engine()), "text/html", "utf-8", START_URL)
         else if (SpecialPages.isSpecial(url)) w.loadDataWithBaseURL(url, SpecialPages.html(url, incognito), "text/html", "utf-8", url)
         else w.loadUrl(url)
     }
@@ -740,6 +786,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         w.onResume()
         urlBar.clearFocus()
         urlBar.setText(displayUrl(w.url ?: t.url))
+        refreshSiteBtn()
         if (t.loading) progress.set(t.prog) else progress.hideNow()
         refreshActionIcon()
         updateTabCount()
@@ -1164,6 +1211,7 @@ open class MainActivity : Activity(), TabGrid.Host {
                 if (isCur(tab)) hideOffer()
                 if (isCur(tab)) {
                     if (!urlBar.hasFocus()) urlBar.setText(displayUrl(url))
+                    refreshSiteBtn()
                     progress.begin()
                     refreshActionIcon()
                 }
@@ -1180,6 +1228,7 @@ open class MainActivity : Activity(), TabGrid.Host {
                 if (isCur(tab)) maybeOffer(view, tab, url)
                 if (isCur(tab)) {
                     if (!urlBar.hasFocus()) urlBar.setText(displayUrl(url))
+                    refreshSiteBtn()
                     progress.finish()
                     refreshActionIcon()
                 }
@@ -1316,7 +1365,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         val url = when {
             t.startsWith("http://") || t.startsWith("https://") || t.startsWith("about:") -> t
             !t.contains(' ') && t.contains('.') -> "https://$t"
-            else -> SEARCH + Uri.encode(t)
+            else -> engine().search + Uri.encode(t)
         }
         w.loadUrl(url)
         w.requestFocus()

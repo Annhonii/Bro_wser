@@ -6,7 +6,7 @@ const val START_URL = "about:home"
 object StartPage {
     private fun hex(c: Int) = String.format("#%06X", 0xFFFFFF and c)
 
-    fun html(incognito: Boolean = false): String {
+    fun html(incognito: Boolean = false, engine: Engines.Engine = Engines.all[0]): String {
         val head = if (incognito) "You\u2019re Incognito" else "Bro_wser"
         val sub = if (incognito) "Cookies, logins and site data from this session are deleted when you close it."
         else "Fast. Light. Yours."
@@ -22,7 +22,7 @@ input::placeholder{color:${hex(Ds.onSurfaceVariant)}}
 p{margin-top:24px;color:${hex(Ds.onSurfaceVariant)};font-size:14px;text-align:center;max-width:420px;line-height:1.45}
 </style></head><body>
 <h1>$head</h1>
-<form action="https://www.google.com/search" method="get"><input name="q" type="search" placeholder="Search Google" autocomplete="off"></form>
+<form action="${engine.search.substringBefore("?")}" method="get"><input name="${engine.search.substringAfter("?").substringBefore("=")}" type="search" placeholder="Search ${engine.name}" autocomplete="off"></form>
 <p>$sub</p>
 </body></html>"""
     }

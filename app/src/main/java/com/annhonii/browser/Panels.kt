@@ -147,6 +147,30 @@ class Panels(private val m: MainActivity) {
         }
     }
 
+    // ---------- search engine ----------
+
+    fun enginePicker() {
+        val cur = m.engine().id
+        val box = Ui.column(m)
+        box.addView(Ui.title(m, "Search engine"))
+        for (e in Engines.all) {
+            val badge = TextView(m).apply {
+                text = e.letter; gravity = Gravity.CENTER; textSize = 15f
+                setTextColor(0xFFFFFFFF.toInt()); typeface = android.graphics.Typeface.DEFAULT_BOLD
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(e.color)
+                }
+            }
+            val r = Ui.row(m, 0, e.name, null,
+                if (e.id == cur) m.icon(R.drawable.ic_check, Ds.primary) else null) {
+                sheet.dismiss(); m.setEngine(e.id); m.snack("Search with ${e.name}")
+            }
+            r.addView(badge, 0, LinearLayout.LayoutParams(m.dp(36), m.dp(36)).apply { marginEnd = m.dp(16) })
+            box.addView(r)
+        }
+        sheet.show(box)
+    }
+
     // ---------- new tab page ----------
 
     fun newTabPage() {
@@ -240,19 +264,40 @@ class Panels(private val m: MainActivity) {
                 m.snack("Permissions reset")
             })
         }
+        if (host != null && !m.incognito) {
+            val prev = m.prefs.getLong("visit|$host|prev", 0L)
+            box.addView(Ui.row(m, R.drawable.ic_history, "Last visited",
+                if (prev == 0L) "First visit" else lastVisitText(prev)))
+        }
         box.addView(Ui.section(m, "Data"))
         box.addView(Ui.row(m, R.drawable.ic_delete, "Clear cache", "Frees space. Logins stay signed in") {
             m.web.clearCache(true)
             m.snack("Cache cleared")
         })
         if (host != null) {
-            box.addView(Ui.row(m, R.drawable.ic_close, "Clear site data", "Cookies and storage of $host. You will be signed out") {
-                confirm("Clear site data?", "Cookies and storage for $host will be removed and you will be logged out of this site.", "Clear") {
+            box.addView(Ui.row(m, R.drawable.ic_close, "Clear data", "All cookies, storage and cache of $host. You will be signed out") {
+                confirm("Clear data?", "Everything stored by $host will be removed and you will be logged out of this site.", "Clear") {
                     m.clearSiteData(host)
+                    m.web.clearCache(true)
                 }
             })
         }
         sheet.show(box)
+    }
+
+    private fun lastVisitText(ts: Long): String {
+        val diff = System.currentTimeMillis() - ts
+        val min = diff / 60000
+        val rel = when {
+            min < 1 -> "Just now"
+            min < 60 -> "$min min ago"
+            min < 24 * 60 -> "${min / 60} hr ago"
+            min < 48 * 60 -> "Yesterday"
+            min < 30 * 24 * 60 -> "${min / (24 * 60)} days ago"
+            else -> ""
+        }
+        val abs = SimpleDateFormat("d MMM yyyy, h:mm a", Locale.getDefault()).format(Date(ts))
+        return if (rel.isEmpty()) abs else "$rel \u00B7 $abs"
     }
 
     // ---------- profiles ----------
