@@ -72,6 +72,17 @@ class History(ctx: Context, name: String) : SQLiteOpenHelper(ctx.applicationCont
         try { writableDatabase.delete("h", "url=?", arrayOf(url)) } catch (_: Exception) { }
     }
 
+    fun deleteMany(urls: List<String>) {
+        try {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                for (u in urls) db.delete("h", "url=?", arrayOf(u))
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
+        } catch (_: Exception) { }
+    }
+
     /** Removes everything visited at or after [since] (0 = all history). */
     fun clear(since: Long) {
         try { writableDatabase.delete("h", "ts>=?", arrayOf(since.toString())) } catch (_: Exception) { }

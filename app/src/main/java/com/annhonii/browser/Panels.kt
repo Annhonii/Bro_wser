@@ -90,9 +90,9 @@ class Panels(private val m: MainActivity) {
             })
         }
         if (!m.incognito) {
-            box.addView(Ui.row(m, R.drawable.ic_history, "History") { sheet.dismiss(); history() })
+            box.addView(Ui.row(m, R.drawable.ic_history, "History") { sheet.dismiss(); m.openSpecial(SpecialPages.HISTORY) })
         }
-        box.addView(Ui.row(m, R.drawable.ic_download, "Downloads") { sheet.dismiss(); downloads() })
+        box.addView(Ui.row(m, R.drawable.ic_download, "Downloads") { sheet.dismiss(); m.openSpecial(SpecialPages.DOWNLOADS) })
         box.addView(Ui.row(
             m, R.drawable.ic_translate, "Translate page",
             tab.translatedTo?.let { "Translated to $it" }
@@ -413,7 +413,7 @@ class Panels(private val m: MainActivity) {
         sheet.show(box)
     }
 
-    private fun clearHistory(h: History) {
+    fun clearHistory(h: History, onDone: () -> Unit = {}) {
         val box = Ui.column(m)
         box.addView(Ui.title(m, "Clear history"))
         val now = System.currentTimeMillis()
@@ -422,6 +422,7 @@ class Panels(private val m: MainActivity) {
                 h.clear(since)
                 sheet.dismiss()
                 m.snack("History cleared")
+                onDone()
             })
         }
         opt("Last hour", now - 3_600_000L)
@@ -432,6 +433,59 @@ class Panels(private val m: MainActivity) {
     }
 
     // ---------- downloads ----------
+
+    /** Asks how many parallel connections to use for this download. */
+    fun downloadOptions(name: String, saved: Int, onStart: (Int) -> Unit) {
+        val opts = intArrayOf(1, 2, 4, 8, 16)
+        var pick = opts.indexOf(saved).let { if (it < 0) 3 else it }
+        val box = Ui.column(m)
+        box.addView(Ui.title(m, "Download"))
+        box.addView(Ui.row(m, R.drawable.ic_download, name))
+        box.addView(Ui.section(m, "Connections"))
+        val row = LinearLayout(m).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rr(Ds.fill2, m.dpf(9f))
+            setPadding(m.dp(2), m.dp(2), m.dp(2), m.dp(2))
+        }
+        val tvs = ArrayList<TextView>()
+        fun paint() {
+            tvs.forEachIndexed { i, tv ->
+                val on = i == pick
+                tv.typeface = if (on) Ds.semibold else Ds.regular
+                tv.setTextColor(if (on) Ds.label else Ds.label2)
+                tv.background = if (on) rr(if (Ds.dark) 0xFF636366.toInt() else Ds.bg, m.dpf(7f)) else null
+            }
+        }
+        opts.forEachIndexed { i, n ->
+            val tv = TextView(m).apply {
+                text = n.toString()
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setOnClickListener { pick = i; paint() }
+            }
+            tvs.add(tv)
+            row.addView(tv, LinearLayout.LayoutParams(0, MATCH, 1f))
+        }
+        paint()
+        box.addView(row, LinearLayout.LayoutParams(MATCH, m.dp(36)).apply {
+            marginStart = m.dp(16); marginEnd = m.dp(16); bottomMargin = m.dp(8)
+        })
+        box.addView(TextView(m).apply {
+            text = "More connections are usually faster. Some servers limit how many they allow."
+            textSize = 13f
+            setTextColor(Ds.label2)
+            setPadding(m.dp(32), 0, m.dp(32), m.dp(8))
+        })
+        box.addView(Ui.switchRow(m, 0, "Ask every time", null, m.prefs.getBoolean("dl_ask", true)) {
+            m.prefs.edit().putBoolean("dl_ask", it).apply()
+        })
+        box.addView(Ui.gap(m, 8))
+        box.addView(Ui.buttonRow(m,
+            Ui.button(m, "Cancel", 1) { sheet.dismiss() },
+            Ui.button(m, "Download", 0) { sheet.dismiss(); onStart(opts[pick]) }
+        ))
+        sheet.show(box)
+    }
 
     fun downloads() {
         val list = DownloadService.tasks.toList()

@@ -484,6 +484,7 @@ open class MainActivity : Activity(), TabGrid.Host {
     }
 
     private fun displayUrl(url: String?): String {
+        if (SpecialPages.isSpecial(url)) return SpecialPages.title(url)
         if (url == null || url.startsWith("about:")) return ""
         return Uri.parse(url).host?.removePrefix("www.") ?: url
     }
@@ -708,6 +709,7 @@ open class MainActivity : Activity(), TabGrid.Host {
 
     private fun loadInto(w: WebView, url: String) {
         if (url == START_URL) w.loadDataWithBaseURL(START_URL, StartPage.html(incognito), "text/html", "utf-8", START_URL)
+        else if (SpecialPages.isSpecial(url)) w.loadDataWithBaseURL(url, SpecialPages.html(url, incognito), "text/html", "utf-8", url)
         else w.loadUrl(url)
     }
 
@@ -1122,11 +1124,11 @@ open class MainActivity : Activity(), TabGrid.Host {
 
         w.webViewClient = object : WebViewClient() {
             @Deprecated("Deprecated in Java")
-            override fun shouldOverrideUrlLoading(view: WebView, url: String) = handleScheme(url)
+            override fun shouldOverrideUrlLoading(view: WebView, url: String) = handleScheme(view, url)
 
             @TargetApi(24)
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest) =
-                handleScheme(req.url.toString())
+                handleScheme(view, req.url.toString())
 
             override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
                 if (prefs.getBoolean("adblock", true) && isAd(req.url.host)) return EMPTY
@@ -1158,6 +1160,8 @@ open class MainActivity : Activity(), TabGrid.Host {
                 val ttl = view.title
                 if (!ttl.isNullOrEmpty() && !ttl.startsWith("about:")) tab.title = ttl
                 recordVisit(view, url)
+                if (url == SpecialPages.DOWNLOADS) pushDownloads(view)
+                else if (url == SpecialPages.HISTORY) pushHistory(view, "", Long.MAX_VALUE, false)
                 if (isCur(tab)) maybeOffer(view, tab, url)
                 if (isCur(tab)) {
                     if (!urlBar.hasFocus()) urlBar.setText(displayUrl(url))
@@ -1267,7 +1271,8 @@ open class MainActivity : Activity(), TabGrid.Host {
         }
     }
 
-    private fun handleScheme(url: String): Boolean {
+    private fun handleScheme(view: WebView, url: String): Boolean {
+        if (url.startsWith("bro://")) { handleBro(view, url); return true }
         if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("about:")
             || url.startsWith("data:") || url.startsWith("blob:") || url.startsWith("javascript:")
         ) return false
@@ -1292,7 +1297,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         urlBar.clearFocus()
         hideKeyboard()
         val w = web
-        if (t == START_URL) { loadInto(w, START_URL); return }
+        if (t == START_URL || SpecialPages.isSpecial(t)) { loadInto(w, t); return }
         val url = when {
             t.startsWith("http://") || t.startsWith("https://") || t.startsWith("about:") -> t
             !t.contains(' ') && t.contains('.') -> "https://$t"
@@ -1327,11 +1332,103 @@ open class MainActivity : Activity(), TabGrid.Host {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
         }
-        DownloadService.start(
-            this, url, name, mime, web.settings.userAgentString,
-            CookieManager.getInstance().getCookie(url), web.url
-        )
-        snack("Downloading $name")
+        val ua = web.settings.userAgentString
+        val cookie = CookieManager.getInstance().getCookie(url)
+        val ref = web.url
+        val begin = { n: Int ->
+            DownloadService.start(this, url, name, mime, ua, cookie, ref, n)
+            snack("Downloading $name")
+        }
+        val saved = prefs.getInt("dl_threads", 8)
+        if (prefs.getBoolean("dl_ask", true)) panels.downloadOptions(name, saved) { n ->
+            prefs.edit().putInt("dl_threads", n).apply()
+            begin(n)
+        } else begin(saved)
+    }
+
+    // ---------- built-in pages (downloads / history) ----------
+
+    private val specialTick = Handler(Looper.getMainLooper())
+    private val specialRun = object : Runnable {
+        override fun run() {
+            val w = curTab()?.web
+            if (w != null && w.url == SpecialPages.DOWNLOADS && !grid.isOpen) pushDownloads(w)
+            specialTick.postDelayed(this, 1000)
+        }
+    }
+
+    internal fun openSpecial(url: String) {
+        val i = tabs.indexOfFirst { (it.web?.url ?: it.url) == url }
+        if (i >= 0) selectTab(i) else openNewTab(url)
+    }
+
+    private fun pushDownloads(view: WebView) {
+        val a = JSONArray()
+        for (t in DownloadService.tasks) {
+            a.put(JSONObject().put("id", t.id).put("name", t.name).put("state", t.state)
+                .put("paused", t.paused).put("canPause", t.canPause).put("done", t.done.get())
+                .put("total", t.total).put("speed", t.speed).put("conns", t.conns))
+        }
+        view.evaluateJavascript("render(" + JSONObject.quote(a.toString()) + ")", null)
+    }
+
+    private fun pushHistory(view: WebView, q: String, before: Long, append: Boolean) {
+        val h = history
+        if (h == null) { view.evaluateJavascript("hist('{\"items\":[],\"more\":false}',false)", null); return }
+        Thread {
+            val items = h.list(q, 61, before)
+            val arr = JSONArray()
+            for (e in items.take(60)) arr.put(JSONObject().put("u", e.url).put("t", e.title).put("ts", e.ts))
+            val o = JSONObject().put("items", arr).put("more", items.size > 60)
+            runOnUiThread {
+                if (!isFinishing) view.evaluateJavascript("hist(" + JSONObject.quote(o.toString()) + "," + append + ")", null)
+            }
+        }.start()
+    }
+
+    /** bro:// links are only honoured while the page is one of our own built-in pages. */
+    private fun handleBro(view: WebView, url: String) {
+        val cur = view.url ?: ""
+        val u = Uri.parse(url)
+        val op = u.getQueryParameter("op") ?: return
+        if (u.host == "dl" && cur == SpecialPages.DOWNLOADS) {
+            val ids = (u.getQueryParameter("ids") ?: "").split(",").mapNotNull { it.toIntOrNull() }
+            when (op) {
+                "pause" -> { ids.forEach { DownloadService.pause(it) }; pushDownloads(view) }
+                "resume" -> { ids.forEach { DownloadService.resume(it) }; pushDownloads(view) }
+                "cancel" -> { ids.forEach { DownloadService.cancel(it) }; pushDownloads(view) }
+                "open" -> DownloadService.tasks.firstOrNull { it.id == ids.firstOrNull() }?.let { t ->
+                    try { DownloadService.openIntent(t)?.let { startActivity(it) } }
+                    catch (e: ActivityNotFoundException) { snack("No app to open this file") }
+                }
+                "delete" -> if (ids.isNotEmpty()) {
+                    val n = ids.size
+                    panels.confirm(
+                        if (n == 1) "Delete this download?" else "Delete $n downloads?",
+                        "Finished files are deleted from your device.", "Delete"
+                    ) {
+                        ids.forEach { DownloadService.remove(this, it) }
+                        pushDownloads(view)
+                        view.evaluateJavascript("exitSel()", null)
+                    }
+                }
+            }
+        } else if (u.host == "hist" && cur == SpecialPages.HISTORY) {
+            when (op) {
+                "load" -> pushHistory(
+                    view, u.getQueryParameter("q") ?: "",
+                    (u.getQueryParameter("before")?.toLongOrNull() ?: 0L).let { if (it <= 0L) Long.MAX_VALUE else it },
+                    u.getQueryParameter("append") == "1"
+                )
+                "delete" -> {
+                    val arr = try { JSONArray(u.getQueryParameter("d") ?: "[]") } catch (e: Exception) { JSONArray() }
+                    val urls = (0 until arr.length()).map { arr.getString(it) }
+                    val h = history
+                    if (h != null) Thread { h.deleteMany(urls) }.start()
+                }
+                "clear" -> history?.let { h -> panels.clearHistory(h) { pushHistory(view, "", Long.MAX_VALUE, false) } }
+            }
+        }
     }
 
     /** A blob: URL only exists inside its page, so the page itself reads it and feeds BlobBridge. */
@@ -1511,6 +1608,7 @@ open class MainActivity : Activity(), TabGrid.Host {
 
     override fun onPause() {
         super.onPause()
+        specialTick.removeCallbacks(specialRun)
         CookieManager.getInstance().flush()
         saveTabs()
         curTab()?.web?.let {
@@ -1521,6 +1619,8 @@ open class MainActivity : Activity(), TabGrid.Host {
 
     override fun onResume() {
         super.onResume()
+        specialTick.removeCallbacks(specialRun)
+        specialTick.postDelayed(specialRun, 1000)
         curTab()?.web?.let {
             it.onResume()
             it.resumeTimers()

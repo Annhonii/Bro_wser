@@ -57,6 +57,9 @@ open class DownloadService : Service() {
         @Volatile var cancelled = false
         @Volatile var uri: Uri? = null
         @Volatile var conns = 1
+        @Volatile var threads = 8
+        @Volatile var paused = false
+        @Volatile var canPause = false
     }
 
     companion object {
@@ -72,15 +75,39 @@ open class DownloadService : Service() {
         // The incognito process gets its own id range so its notifications never collide with the normal ones.
         private val ids = AtomicInteger(if (Incognito.inProcess()) 5000 else 100)
 
-        fun start(ctx: Context, url: String, name: String, mime: String?, ua: String, cookie: String?, referer: String?) {
+        fun start(ctx: Context, url: String, name: String, mime: String?, ua: String, cookie: String?, referer: String?, threads: Int = 8) {
             val i = Intent(ctx, if (Incognito.inProcess()) IncognitoDownloadService::class.java else DownloadService::class.java)
                 .putExtra("url", url).putExtra("name", name).putExtra("mime", mime)
                 .putExtra("ua", ua).putExtra("cookie", cookie).putExtra("referer", referer)
+                .putExtra("threads", threads)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
         }
 
         fun cancel(id: Int) {
-            tasks.firstOrNull { it.id == id }?.cancelled = true
+            tasks.firstOrNull { it.id == id }?.let { it.cancelled = true; it.paused = false }
+        }
+
+        fun pause(id: Int) {
+            tasks.firstOrNull { it.id == id }?.let { if (it.state == STATE_RUNNING && it.canPause) it.paused = true }
+        }
+
+        fun resume(id: Int) {
+            tasks.firstOrNull { it.id == id }?.paused = false
+        }
+
+        /** Takes the download off the list; a running one is cancelled, a finished one loses its file. */
+        fun remove(ctx: Context, id: Int) {
+            val t = tasks.firstOrNull { it.id == id } ?: return
+            if (t.state == STATE_RUNNING) { t.cancelled = true; t.paused = false }
+            else if (t.state == STATE_DONE) {
+                t.uri?.let { u ->
+                    try {
+                        if (u.scheme == "content") ctx.contentResolver.delete(u, null, null)
+                        else u.path?.let { File(it).delete() }
+                    } catch (_: Exception) { }
+                }
+            }
+            tasks.remove(t)
         }
 
         fun openIntent(t: Task): Intent? = t.uri?.let {
@@ -149,6 +176,7 @@ open class DownloadService : Service() {
             intent.getStringExtra("mime"), intent.getStringExtra("ua") ?: "Mozilla/5.0",
             intent.getStringExtra("cookie"), intent.getStringExtra("referer")
         )
+        t.threads = intent.getIntExtra("threads", 8).coerceIn(1, MAX_CONN)
         tasks.add(0, t)
         if (active.getAndIncrement() == 0) acquireLocks()
         pool.execute { run(t) }
@@ -172,6 +200,7 @@ open class DownloadService : Service() {
             closer = out.second
             if (ranged && t.total > 2L * 1024 * 1024) {
                 probe.disconnect()
+                t.canPause = true
                 segmented(t, finalUrl, out.first)
             } else {
                 stream(t, probe, out.first)
@@ -236,7 +265,7 @@ open class DownloadService : Service() {
 
     private fun segmented(t: Task, url: String, ch: FileChannel) {
         val total = t.total
-        val chunk = (total / (MAX_CONN * 4)).coerceIn(1L shl 20, 8L shl 20)
+        val chunk = (total / (t.threads * 4)).coerceIn(1L shl 20, 8L shl 20)
         val q = ConcurrentLinkedQueue<LongArray>()
         var s = 0L
         while (s < total) {
@@ -244,7 +273,7 @@ open class DownloadService : Service() {
             q.add(longArrayOf(s, e))
             s = e + 1
         }
-        val n = minOf(MAX_CONN, q.size)
+        val n = minOf(t.threads, q.size)
         t.conns = n
         val latch = CountDownLatch(n)
         val failed = AtomicBoolean()
@@ -271,13 +300,15 @@ open class DownloadService : Service() {
         val end = seg[1]
         var tries = 0
         while (pos <= end && !t.cancelled) {
+            while (t.paused && !t.cancelled) Thread.sleep(200)
+            if (t.cancelled) break
             var c: HttpURLConnection? = null
             try {
                 c = open(url, t, "bytes=$pos-$end")
                 if (c.responseCode != 206) throw IOException("HTTP ${c.responseCode}")
                 c.inputStream.use { ins ->
                     val buf = ByteArray(BUF)
-                    while (pos <= end && !t.cancelled) {
+                    while (pos <= end && !t.cancelled && !t.paused) {
                         val r = ins.read(buf)
                         if (r < 0) break
                         val w = minOf(r.toLong(), end - pos + 1).toInt()
@@ -354,7 +385,7 @@ open class DownloadService : Service() {
                     PendingIntent.getForegroundService(this, t.id, cancelIntent, piFlags)
                 else PendingIntent.getService(this, t.id, cancelIntent, piFlags)
                 b.setSmallIcon(android.R.drawable.stat_sys_download).setOngoing(true)
-                    .setContentText("${fmt(t.speed)}/s · ${fmt(d)}$size · ${t.conns}x")
+                    .setContentText(if (t.paused) "Paused · ${fmt(d)}$size" else "${fmt(t.speed)}/s · ${fmt(d)}$size · ${t.conns}x")
                     .setProgress(100, pct, t.total <= 0)
                     .addAction(0, "Cancel", cancelPi)
             }
