@@ -108,6 +108,13 @@ class Panels(private val m: MainActivity) {
             m.prefs.getBoolean("adblock", true)) { m.setAdblock(it) })
         box.addView(divider())
 
+        if (!m.incognito) {
+            val nt = m.prefs.getString("newtab_url", "") ?: ""
+            box.addView(Ui.row(
+                m, R.drawable.ic_add, "New tab opens",
+                if (nt.isEmpty()) "Home page" else (try { Uri.parse(nt).host } catch (e: Exception) { null } ?: nt)
+            ) { sheet.dismiss(); newTabPage() })
+        }
         box.addView(Ui.row(m, R.drawable.ic_home, "Home") { sheet.dismiss(); m.load(START_URL) })
         box.addView(Ui.row(m, R.drawable.ic_delete, "Clear cache", "Logins stay signed in") {
             sheet.dismiss()
@@ -138,6 +145,52 @@ class Panels(private val m: MainActivity) {
                 Ui.group(box)
             }
         }
+    }
+
+    // ---------- new tab page ----------
+
+    fun newTabPage() {
+        val cur = m.prefs.getString("newtab_url", "") ?: ""
+        val box = Ui.column(m)
+        box.addView(Ui.title(m, "New tab opens"))
+        box.addView(Ui.row(m, R.drawable.ic_home, "Home page", "Search box and shortcuts",
+            if (cur.isEmpty()) m.icon(R.drawable.ic_check, Ds.primary) else null) {
+            m.prefs.edit().putString("newtab_url", "").apply()
+            sheet.dismiss()
+            m.snack("New tabs open the home page")
+        })
+        box.addView(Ui.section(m, "A specific site"))
+        val et = EditText(m).apply {
+            hint = "https://example.com"
+            setHintTextColor(Ds.label2)
+            setTextColor(Ds.label)
+            textSize = 16f
+            setSingleLine()
+            setText(cur)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_DONE
+            background = rr(Ds.fill, m.dpf(16f))
+            setPadding(m.dp(20), m.dp(14), m.dp(20), m.dp(14))
+        }
+        box.addView(et, LinearLayout.LayoutParams(MATCH, WRAP).apply {
+            marginStart = m.dp(24); marginEnd = m.dp(24); bottomMargin = m.dp(8)
+        })
+        box.addView(Ui.buttonRow(m,
+            Ui.button(m, "Cancel", 1) { sheet.dismiss() },
+            Ui.button(m, "Save", 0) {
+                var t = et.text.toString().trim()
+                if (t.isEmpty()) {
+                    m.prefs.edit().putString("newtab_url", "").apply()
+                    sheet.dismiss(); m.snack("New tabs open the home page"); return@button
+                }
+                if (t.contains(' ') || !t.contains('.')) { m.snack("Enter a website address"); return@button }
+                if (!t.startsWith("http://") && !t.startsWith("https://")) t = "https://$t"
+                m.prefs.edit().putString("newtab_url", t).apply()
+                sheet.dismiss()
+                m.snack("New tabs open " + (Uri.parse(t).host ?: t))
+            }
+        ))
+        sheet.show(box)
     }
 
     // ---------- site settings ----------

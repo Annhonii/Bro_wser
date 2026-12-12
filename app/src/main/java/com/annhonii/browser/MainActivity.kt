@@ -644,7 +644,7 @@ open class MainActivity : Activity(), TabGrid.Host {
     private fun initTabs(fresh: Boolean) {
         if (incognito) {
             // Nothing is restored in incognito: always one empty tab.
-            tabs.add(Tab(START_URL))
+            tabs.add(Tab(newTabUrl()))
             val data = if (fresh) intent?.dataString else null
             if (data != null) tabs.add(Tab(data))
             updateTabCount()
@@ -677,7 +677,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         }
         var idx = tabPrefs.getInt("cur", 0).coerceIn(0, max(tabs.size - 1, 0))
         if (tabs.isEmpty()) {
-            tabs.add(Tab(START_URL))
+            tabs.add(Tab(newTabUrl()))
             idx = 0
         }
         val data = if (fresh) intent?.dataString else null
@@ -747,7 +747,14 @@ open class MainActivity : Activity(), TabGrid.Host {
         trimLive()
     }
 
-    internal fun openNewTab(url: String = START_URL) {
+    /** Where a new tab opens: the home page, or the site the user picked (never in incognito). */
+    internal fun newTabUrl(): String {
+        if (incognito) return START_URL
+        val u = prefs.getString("newtab_url", "") ?: ""
+        return if (u.startsWith("http://") || u.startsWith("https://")) u else START_URL
+    }
+
+    internal fun openNewTab(url: String = newTabUrl()) {
         curTab()?.let { if (!grid.isOpen) captureThumb(it) }
         tabs.add(Tab(url))
         selectTab(tabs.lastIndex, false)
@@ -769,7 +776,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         t.thumb = null
         tabs.removeAt(i)
         if (tabs.isEmpty()) {
-            tabs.add(Tab(START_URL))
+            tabs.add(Tab(newTabUrl()))
             curIdx = 0
             webHost.removeAllViews()
             updateTabCount()
@@ -859,7 +866,7 @@ open class MainActivity : Activity(), TabGrid.Host {
     override fun gridClose(i: Int): Boolean = removeTab(i)
 
     override fun gridNew(): Int {
-        tabs.add(Tab(START_URL))
+        tabs.add(Tab(newTabUrl()))
         updateTabCount()
         return tabs.lastIndex
     }
@@ -927,7 +934,7 @@ open class MainActivity : Activity(), TabGrid.Host {
     }
 
     override fun gridNewInGroup(g: TabGroup): Int {
-        val t = Tab(START_URL)
+        val t = Tab(newTabUrl())
         keepCur { placeInGroup(t, g) }
         updateTabCount()
         saveTabs()
