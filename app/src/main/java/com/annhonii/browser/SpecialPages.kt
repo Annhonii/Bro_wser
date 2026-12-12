@@ -82,7 +82,7 @@ function ids(){var a=[];for(var k in sel)a.push(k);return a}
 function paint(){
  var rs=document.querySelectorAll('.row');cnt=0;
  for(var i=0;i<rs.length;i++){var on=!!sel[rs[i]._id];rs[i].classList.toggle('on',on);if(on)cnt++}
- g('sb').textContent=selecting?'Done':'Select';
+ g('sb').textContent='Done';g('sb').classList.toggle('hide',!selecting);
  g('all').classList.toggle('hide',!selecting);
  g('ttl').textContent=selecting?(cnt?cnt+' selected':'Select items'):TITLE;
  var b=document.querySelectorAll('.bar div');for(var j=0;j<b.length;j++)b[j].classList.toggle('dis',!cnt);
@@ -108,7 +108,7 @@ function hook(r,onTap){
             "<meta name=viewport content=\"width=device-width,initial-scale=1\"><style>${vars()}$CSS</style></head><body>"
 
     private fun downloads() = head("Downloads") + """
-<header><h1 id=ttl>Downloads</h1><span id=all class="tb hide" onclick="allBtn()">All</span><span id=sb class=tb onclick="selBtn()">Select</span></header>
+<header><h1 id=ttl>Downloads</h1><span id=all class="tb hide" onclick="allBtn()">All</span><span id=sb class="tb hide" onclick="selBtn()">Done</span></header>
 <div id=list class=card></div>
 <div id=empty class=empty>No downloads yet</div>
 <div class=bar><div onclick="act('pause')">Pause</div><div onclick="act('resume')">Resume</div><div class=del onclick="act('delete')">Delete</div></div>
@@ -149,7 +149,7 @@ function act(op){if(!cnt)return;go('dl',op,'&ids='+ids().join(','))}
 </script></body></html>"""
 
     private fun history(incognito: Boolean) = head("History") + """
-<header><h1 id=ttl>History</h1><span id=all class="tb hide" onclick="allBtn()">All</span><span id=clr class=tb onclick="go('hist','clear')">Clear</span><span id=sb class=tb onclick="selBtn()">Select</span></header>
+<header><h1 id=ttl>History</h1><span id=all class="tb hide" onclick="allBtn()">All</span><span id=clr class=tb onclick="go('hist','clear')">Clear</span><span id=sb class="tb hide" onclick="selBtn()">Done</span></header>
 <div class=search><input id=q type=search placeholder="Search history" autocomplete=off></div>
 <div id=list></div>
 <div id=more class="tb hide" style="text-align:center;margin:12px 0" onclick="more()">Show more</div>

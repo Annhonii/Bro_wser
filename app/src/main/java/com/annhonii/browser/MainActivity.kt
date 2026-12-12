@@ -360,8 +360,7 @@ open class MainActivity : Activity(), TabGrid.Host {
             elevation = dpf(6f)
         }
         thumb = View(this).apply {
-            background = rr(Color.WHITE, dpf(100f))
-            elevation = dpf(2f)
+            background = rr(Ds.primary, dpf(100f))
         }
         capsule.addView(thumb, FP(dp(56), dp(40), Gravity.START or Gravity.CENTER_VERTICAL))
         numRow = LinearLayout(this).apply {
@@ -538,7 +537,7 @@ open class MainActivity : Activity(), TabGrid.Host {
     }
 
     private fun displayUrl(url: String?): String {
-        if (SpecialPages.isSpecial(url)) return SpecialPages.title(url)
+        if (SpecialPages.isSpecial(url)) return "bro://" + SpecialPages.title(url).lowercase()
         if (url == null || url.startsWith("about:")) return ""
         return Uri.parse(url).host?.removePrefix("www.") ?: url
     }
@@ -585,7 +584,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         tabCount.text = n.toString()
         if (!scrubbing) chipFirst = (curIdx - show / 2).coerceIn(0, n - show)
         shownChips = show
-        val capW = 4 * chipW + dp(8)
+        val capW = show * chipW + dp(8)
         val lp = capsule.layoutParams
         if (lp.width != capW) { lp.width = capW; capsule.layoutParams = lp }
         // reuse the chip views: scrubbing and tab switches only change text / colour, never rebuild the row
@@ -605,7 +604,7 @@ open class MainActivity : Activity(), TabGrid.Host {
             val label = (i + 1).toString()
             if (tv.text.toString() != label) tv.text = label
             tv.typeface = if (active) Ds.semibold else Ds.regular
-            tv.setTextColor(if (active) 0xFF1F1F1F.toInt() else Ds.onSurfaceVariant)
+            tv.setTextColor(if (active) Ds.onPrimary else Ds.onSurfaceVariant)
             val key = if (gc != null) gc * 2 + (if (active) 1 else 0) else 0
             if (tv.tag != key) {
                 tv.tag = key

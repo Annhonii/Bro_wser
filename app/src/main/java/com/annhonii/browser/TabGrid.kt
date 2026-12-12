@@ -884,6 +884,8 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         if (busy || card !in cards) return
         busy = true
         closing = true
+        bg.animate().cancel()
+        bg.alpha = 1f
         stopSp()
         cards.forEach { it.animate().cancel() }
         host.gridSelect(host.tabList.indexOf(tab))
