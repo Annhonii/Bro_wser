@@ -444,16 +444,16 @@ class Panels(private val m: MainActivity) {
         box.addView(Ui.section(m, "Connections"))
         val row = LinearLayout(m).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = rr(Ds.fill2, m.dpf(9f))
-            setPadding(m.dp(2), m.dp(2), m.dp(2), m.dp(2))
+            background = rr(0, m.dpf(100f), Ds.outline, m.dp(1))
+            setPadding(m.dp(4), m.dp(4), m.dp(4), m.dp(4))
         }
         val tvs = ArrayList<TextView>()
         fun paint() {
             tvs.forEachIndexed { i, tv ->
                 val on = i == pick
-                tv.typeface = if (on) Ds.semibold else Ds.regular
-                tv.setTextColor(if (on) Ds.label else Ds.label2)
-                tv.background = if (on) rr(if (Ds.dark) 0xFF636366.toInt() else Ds.bg, m.dpf(7f)) else null
+                tv.typeface = Ds.semibold
+                tv.setTextColor(if (on) Ds.onSecondaryContainer else Ds.onSurfaceVariant)
+                tv.background = rippled(m, if (on) Ds.secondaryContainer else 0, radii(m.dpf(100f)))
             }
         }
         opts.forEachIndexed { i, n ->
@@ -467,7 +467,7 @@ class Panels(private val m: MainActivity) {
             row.addView(tv, LinearLayout.LayoutParams(0, MATCH, 1f))
         }
         paint()
-        box.addView(row, LinearLayout.LayoutParams(MATCH, m.dp(36)).apply {
+        box.addView(row, LinearLayout.LayoutParams(MATCH, m.dp(48)).apply {
             marginStart = m.dp(16); marginEnd = m.dp(16); bottomMargin = m.dp(8)
         })
         box.addView(TextView(m).apply {
