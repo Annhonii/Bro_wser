@@ -167,7 +167,7 @@ class Panels(private val m: MainActivity) {
 
         val box = Ui.column(m)
         box.addView(Ui.title(m, host ?: "Site settings"))
-        if (!m.incognito) box.addView(Ui.row(m, R.drawable.ic_person, "Profile", null,
+        if (!m.incognito && host != null) box.addView(Ui.row(m, R.drawable.ic_person, "Profile", null,
             TextView(m).apply {
                 text = m.profile.name
                 textSize = 14f
