@@ -74,6 +74,8 @@ open class MainActivity : Activity(), TabGrid.Host {
 
     private lateinit var root: FrameLayout
     private lateinit var mainUi: LinearLayout
+    private lateinit var topBar: View
+    private lateinit var bottomBar: View
     private lateinit var pageArea: FrameLayout
     private lateinit var webHost: FrameLayout
     private lateinit var peekHost: FrameLayout
@@ -310,6 +312,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         val topWrap = FrameLayout(this).apply { setBackgroundColor(Ds.bg) }
         topWrap.addView(top, FP(MATCH, WRAP))
         topWrap.addView(progress, FP(MATCH, dp(3), Gravity.BOTTOM))
+        topBar = topWrap
         mainUi.addView(topWrap, LinearLayout.LayoutParams(MATCH, WRAP))
 
         urlBar.setOnEditorActionListener { _, id, ev ->
@@ -387,6 +390,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         }
         mgr.addView(tabCount, FP(dp(26), dp(22), Gravity.CENTER))
         tabsPill.addView(mgr, LinearLayout.LayoutParams(dp(56), dp(56)).apply { marginStart = dp(12) })
+        bottomBar = bottom
         mainUi.addView(bottom, LinearLayout.LayoutParams(MATCH, dp(88)))
         setupPill()
         root.addView(mainUi, FP(MATCH, MATCH))
@@ -911,8 +915,17 @@ open class MainActivity : Activity(), TabGrid.Host {
     }
 
     override fun gridSelect(i: Int) {
+        // bars wait just off-screen (hidden under the grid) and slide in when the grid dissolves
+        topBar.animate().cancel(); bottomBar.animate().cancel()
+        topBar.alpha = 0f; topBar.translationY = -dp(14).toFloat()
+        bottomBar.alpha = 0f; bottomBar.translationY = dp(14).toFloat()
         mainUi.visibility = View.VISIBLE
         selectTab(i, false)
+    }
+
+    override fun gridBarsIn() {
+        topBar.animate().alpha(1f).translationY(0f).setDuration(320).setInterpolator(Motion.emphasized).withLayer().start()
+        bottomBar.animate().alpha(1f).translationY(0f).setDuration(320).setStartDelay(30).setInterpolator(Motion.emphasized).withLayer().start()
     }
 
     override fun gridClose(i: Int): Boolean = removeTab(i)
@@ -1019,7 +1032,12 @@ open class MainActivity : Activity(), TabGrid.Host {
 
     override fun gridShown() { mainUi.visibility = View.INVISIBLE }
 
-    override fun gridHidden() { mainUi.visibility = View.VISIBLE }
+    override fun gridHidden() {
+        topBar.animate().cancel(); bottomBar.animate().cancel()
+        topBar.alpha = 1f; topBar.translationY = 0f
+        bottomBar.alpha = 1f; bottomBar.translationY = 0f
+        mainUi.visibility = View.VISIBLE
+    }
 
     private fun showTabs() {
         if (grid.isOpen) return

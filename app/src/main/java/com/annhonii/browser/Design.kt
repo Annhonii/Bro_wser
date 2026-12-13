@@ -166,6 +166,8 @@ object Ds {
 object Motion {
     val emphasizedDecel: Interpolator = PathInterpolator(0.2f, 0.9f, 0.25f, 1f)
     val emphasizedAccel: Interpolator = PathInterpolator(0.4f, 0f, 0.9f, 0.4f)
+    /** Material 3 emphasized (decelerating) curve, used for container transforms. */
+    val emphasized: Interpolator = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
     val standard: Interpolator = PathInterpolator(0.25f, 0.1f, 0.25f, 1f)
     /** x(t) = 1 - e^(-zeta*wn*t) (cos(wd t) + zeta/sqrt(1-zeta^2) sin(wd t)), settles at t = 1. */
     val spring: Interpolator = springOf(0.82f, 11f)

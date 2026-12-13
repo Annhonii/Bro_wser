@@ -68,6 +68,8 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         fun gridNew(): Int
         /** Calls [cb] once the current tab's WebView has really painted (so covering it can end without a blink). */
         fun gridPageReady(cb: () -> Unit)
+        /** Top and bottom bars slide in as the grid dissolves. */
+        fun gridBarsIn()
         fun gridShown()
         /** True when this grid belongs to the incognito window. */
         val gridIncognito: Boolean
@@ -879,7 +881,11 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         }
     }
 
-    /** Shrinks the grid into [tab] (flying from [card]'s preview) and shows that tab. */
+    /**
+     * Container transform: the card grows into the page while the rest of the stack recedes and fades,
+     * the header leaves, and - once the live page has painted - the snapshot dissolves and the bars slide in.
+     * Everything is one timeline, so nothing waits for anything else and nothing blinks.
+     */
     private fun closeInto(card: Card, tab: Tab) {
         if (busy || card !in cards) return
         busy = true
@@ -896,29 +902,59 @@ class TabGrid(private val a: Activity, private val host: Host) : FrameLayout(a) 
         hero.visibility = VISIBLE
         hero.place(from, a.dpf(20f))
         card.alpha = 0f
-        cards.forEach { c ->
-            if (c !== card) {
-                c.animate().alpha(0f).scaleX(0.85f).scaleY(0.85f).setStartDelay(0).setDuration(220)
-                    .setInterpolator(Motion.emphasizedAccel).start()
-            }
+
+        // the rest of the stack: recede from the tapped card, fade early
+        val others = cards.filter { it !== card && it.visibility == VISIBLE }
+        val y0 = FloatArray(others.size) { others[it].translationY }
+        val s0 = FloatArray(others.size) { others[it].scaleX }
+        val a0 = FloatArray(others.size) { others[it].alpha }
+        val dir = FloatArray(others.size) { if (others[it].translationY < card.translationY) -1f else 1f }
+        others.forEach { it.held = true; it.setLayerType(LAYER_TYPE_HARDWARE, null) }
+        headerRow.animate().alpha(0f).setStartDelay(0).setDuration(140).start()
+        fab.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setStartDelay(0).setDuration(160).start()
+
+        var ready = false
+        var flightDone = false
+        var dissolving = false
+        var dissolveDone = false
+        fun maybeFinish() { if (flightDone && dissolveDone) finishClose() }
+        fun dissolve() {
+            if (dissolving) return
+            dissolving = true
+            host.gridBarsIn()
+            bg.animate().alpha(0f).setStartDelay(0).setDuration(200).setInterpolator(Motion.standard).start()
+            hero.animate().alpha(0f).setStartDelay(0).setDuration(200).setInterpolator(Motion.standard)
+                .withEndAction { dissolveDone = true; maybeFinish() }.start()
         }
-        headerRow.animate().alpha(0f).setStartDelay(0).setDuration(160).start()
-        fab.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setStartDelay(0).setDuration(180).start()
-        flyHero(from, to, a.dpf(20f), 0f, 340, Motion.emphasizedDecel) {
-            // The backdrop stayed opaque during the flight so the page underneath is never glimpsed
-            // half-loaded; now hero and backdrop dissolve together into the real page.
-            var done = false
-            val dissolve = Runnable {
-                if (!done) {
-                    done = true
-                    bg.animate().alpha(0f).setStartDelay(0).setDuration(180).setInterpolator(Motion.standard).start()
-                    hero.animate().alpha(0f).setStartDelay(0).setDuration(180).setInterpolator(Motion.standard)
-                        .withEndAction { finishClose() }.start()
-                }
+        // start asking for the page to be painted right away; by the time the card has landed it usually has
+        host.gridPageReady { ready = true; if (flightDone) dissolve() }
+
+        val box = IntArray(4)
+        val r0 = a.dpf(20f)
+        val va = ValueAnimator.ofFloat(0f, 1f)
+        va.duration = 440
+        va.interpolator = Motion.emphasized
+        va.addUpdateListener {
+            val t = it.animatedValue as Float
+            for (i in 0 until 4) box[i] = (from[i] + (to[i] - from[i]) * t).toInt()
+            hero.place(box, r0 * (1f - t), true)
+            val f = (t / 0.5f).coerceIn(0f, 1f)          // stack fades in the first half
+            for (i in others.indices) {
+                val c = others[i]
+                c.alpha = a0[i] * (1f - f)
+                val sc = s0[i] * (1f - 0.08f * t)
+                c.scaleX = sc; c.scaleY = sc
+                c.translationY = y0[i] + dir[i] * a.dp(36) * t
             }
-            host.gridPageReady { dissolve.run() }
-            postDelayed(dissolve, 700)
+            if (t >= 0.9f && ready) dissolve()
         }
+        va.onEnd {
+            flightDone = true
+            others.forEach { c -> c.setLayerType(LAYER_TYPE_NONE, null) }
+            if (ready) dissolve() else postDelayed({ dissolve() }, 700)
+            maybeFinish()
+        }
+        va.start()
     }
 
     private fun finishClose() {
