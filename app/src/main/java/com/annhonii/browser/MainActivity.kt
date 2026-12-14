@@ -101,7 +101,8 @@ open class MainActivity : Activity(), TabGrid.Host {
     private lateinit var sheetLayer: FrameLayout
     private lateinit var snackView: TextView
     internal lateinit var sheet: Sheet
-    private lateinit var panels: Panels
+    internal lateinit var panels: Panels
+    internal val exts by lazy { ExtRuntime(this) }
 
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
@@ -169,6 +170,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         private const val REQ_STORAGE = 2
         private const val REQ_NOTIF = 3
         private const val REQ_WEBPERM = 4
+        private const val REQ_EXT = 5
         private const val MAX_LIVE = 4
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -196,6 +198,7 @@ open class MainActivity : Activity(), TabGrid.Host {
         StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().build())
         buildUi()
         panels = Panels(this)
+        if (!incognito) exts.startBackgrounds()
         initTabs(savedInstanceState == null)
     }
 
@@ -1206,6 +1209,8 @@ open class MainActivity : Activity(), TabGrid.Host {
         val tr = TranslateBridge(w) { runOnUiThread { if (tab.translatedTo != null) snack("Couldn't translate (check connection)") } }
         tab.bridge = tr
         w.addJavascriptInterface(tr, "BroTr")
+        val extBridge = ExtBridge(exts, w, false)
+        if (!incognito) w.addJavascriptInterface(extBridge, "__broExt")
 
         w.webViewClient = object : WebViewClient() {
             @Deprecated("Deprecated in Java")
@@ -1216,6 +1221,7 @@ open class MainActivity : Activity(), TabGrid.Host {
                 handleScheme(view, req.url.toString())
 
             override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
+                if (!incognito && req.url.host?.startsWith("ext-") == true) Extensions.serve(this@MainActivity, req.url)?.let { return it }
                 if (prefs.getBoolean("adblock", true) && isAd(req.url.host)) return EMPTY
                 val u = req.url.toString()
                 if (Videos.looksLikeVideo(u) && tab.sniffed.size < 50 &&
@@ -1224,7 +1230,14 @@ open class MainActivity : Activity(), TabGrid.Host {
                 return null
             }
 
+            override fun onPageCommitVisible(view: WebView, url: String) {
+                extBridge.url = url
+                exts.inject(view, url, 0)
+            }
+
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                extBridge.url = url
+                exts.inject(view, url, 0)
                 tab.loading = true
                 tab.url = url
                 tab.title = ""
@@ -1241,6 +1254,9 @@ open class MainActivity : Activity(), TabGrid.Host {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                extBridge.url = url
+                exts.inject(view, url, 0)
+                exts.inject(view, url, 1)
                 tab.loading = false
                 tab.url = url
                 val ttl = view.title
@@ -1397,6 +1413,10 @@ open class MainActivity : Activity(), TabGrid.Host {
     // ---------- downloads ----------
 
     internal fun download(url: String, cd: String?, mime: String?, fname: String? = null) {
+        if (!incognito && url.startsWith("http") && Uri.parse(url).path?.endsWith(".user.js") == true) {
+            panels.confirm("Install userscript?", url, "Install") { installExtension { Extensions.download(url) } }
+            return
+        }
         if (Build.VERSION.SDK_INT >= 23 && Build.VERSION.SDK_INT <= 28 &&
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -1661,7 +1681,32 @@ open class MainActivity : Activity(), TabGrid.Host {
         if (requestCode == REQ_FILE) {
             fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
             fileCallback = null
+        } else if (requestCode == REQ_EXT) {
+            val u = data?.data
+            if (resultCode == RESULT_OK && u != null) installExtension { contentResolver.openInputStream(u)?.use { it.readBytes() } ?: ByteArray(0) }
         } else @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    internal fun pickExtension() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "*/*" }
+        try { startActivityForResult(i, REQ_EXT) } catch (_: Exception) { snack("No file picker found") }
+    }
+
+    /** Reads an extension (.crx / .zip / .user.js) on a background thread and installs it. */
+    internal fun installExtension(read: () -> ByteArray) {
+        snack("Installing...")
+        Thread {
+            try {
+                val e = Extensions.install(this, read())
+                runOnUiThread {
+                    snack("Installed " + e.name)
+                    exts.startBackgrounds()
+                    panels.extensions()
+                }
+            } catch (ex: Exception) {
+                runOnUiThread { snack(ex.message ?: "Couldn't install") }
+            }
+        }.start()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
@@ -1716,6 +1761,7 @@ open class MainActivity : Activity(), TabGrid.Host {
 
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
+        if (!incognito) exts.destroyAll()
         for (t in tabs) destroyWeb(t)
         if (incognito) {
             wipeIncognito()

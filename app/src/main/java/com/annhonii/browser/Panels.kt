@@ -115,6 +115,12 @@ class Panels(private val m: MainActivity) {
                 if (nt.isEmpty()) "Home page" else (try { Uri.parse(nt).host } catch (e: Exception) { null } ?: nt)
             ) { sheet.dismiss(); newTabPage() })
         }
+        if (!m.incognito) {
+            val n = Extensions.list(m).size
+            box.addView(Ui.row(m, R.drawable.ic_shield, "Extensions", if (n == 0) "Add extensions and userscripts" else "$n installed") {
+                sheet.dismiss(); extensions()
+            })
+        }
         box.addView(Ui.row(m, R.drawable.ic_home, "Home") { sheet.dismiss(); m.load(START_URL) })
         box.addView(Ui.row(m, R.drawable.ic_delete, "Clear cache", "Logins stay signed in") {
             sheet.dismiss()
@@ -145,6 +151,78 @@ class Panels(private val m: MainActivity) {
                 Ui.group(box)
             }
         }
+    }
+
+    // ---------- extensions ----------
+
+    fun extensions() {
+        val list = Extensions.list(m)
+        val box = Ui.column(m)
+        box.addView(Ui.title(m, "Extensions"))
+        if (list.isEmpty()) box.addView(Ui.body(m, "Install a Chrome extension (.crx or .zip) or a userscript (.user.js). Content scripts, popups, options pages, background scripts, storage and messaging work. Network-blocking APIs (ad blockers) and extension-only permissions do not."))
+        for (e in list) {
+            val sw = IosSwitch(m)
+            sw.set(Extensions.enabled(m, e.id), false)
+            sw.onChange = { on ->
+                Extensions.setEnabled(m, e.id, on)
+                m.exts.startBackgrounds()
+                m.snack(if (on) "${e.name} on - reload pages" else "${e.name} off")
+            }
+            box.addView(Ui.row(m, R.drawable.ic_shield, e.name,
+                (if (e.version.isEmpty()) "" else "v${e.version}  ") + (if (e.userscript) "Userscript" else e.description.take(60)), sw) {
+                sheet.dismiss(); extensionDetail(e)
+            })
+        }
+        box.addView(Ui.section(m, "Add"))
+        box.addView(Ui.row(m, R.drawable.ic_add, "From file", ".crx, .zip or .user.js") { sheet.dismiss(); m.pickExtension() })
+        box.addView(Ui.row(m, R.drawable.ic_search, "From link", "Address of a .crx, .zip or .user.js") { sheet.dismiss(); extensionLink() })
+        sheet.show(box)
+    }
+
+    private fun extensionDetail(e: Ext) {
+        val box = Ui.column(m)
+        box.addView(Ui.title(m, e.name))
+        if (e.description.isNotEmpty()) box.addView(Ui.body(m, e.description))
+        if (e.popup != null || e.options != null || e.hasBackground) {
+            box.addView(Ui.row(m, R.drawable.ic_tune, if (e.popup != null) "Open" else "Open options") {
+                sheet.dismiss(); m.exts.open(e)
+            })
+        }
+        if (e.options != null && e.popup != null) box.addView(Ui.row(m, R.drawable.ic_tune, "Options") {
+            sheet.dismiss(); m.exts.showPage(e, e.options!!)
+        })
+        box.addView(Ui.row(m, R.drawable.ic_delete, "Remove", null, null) {
+            confirm("Remove ${e.name}?", "Its files and saved data will be deleted.", "Remove") {
+                Extensions.remove(m, e.id)
+                m.exts.startBackgrounds()
+                m.snack("Removed")
+            }
+        })
+        sheet.show(box)
+    }
+
+    private fun extensionLink() {
+        val box = Ui.column(m)
+        box.addView(Ui.title(m, "Install from link"))
+        val et = EditText(m).apply {
+            hint = "https://example.com/extension.crx"
+            setHintTextColor(Ds.label2); setTextColor(Ds.label); textSize = 16f; setSingleLine()
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            background = rr(Ds.fill, m.dpf(16f))
+            setPadding(m.dp(20), m.dp(14), m.dp(20), m.dp(14))
+        }
+        box.addView(et, LinearLayout.LayoutParams(MATCH, WRAP).apply { marginStart = m.dp(24); marginEnd = m.dp(24); bottomMargin = m.dp(8) })
+        box.addView(Ui.buttonRow(m,
+            Ui.button(m, "Cancel", 1) { sheet.dismiss() },
+            Ui.button(m, "Install", 0) {
+                val u = et.text.toString().trim()
+                if (!u.startsWith("http://") && !u.startsWith("https://")) { m.snack("Enter a full https:// address"); return@button }
+                sheet.dismiss()
+                m.installExtension { Extensions.download(u) }
+            }
+        ))
+        sheet.show(box)
     }
 
     // ---------- search engine ----------
